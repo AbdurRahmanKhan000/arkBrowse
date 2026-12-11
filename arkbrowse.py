@@ -9,7 +9,7 @@ QtWebEngine (Chromium).
 from __future__ import annotations
 
 import sys
-from PyQt6.QtCore import QCoreApplication, QEvent
+from PyQt6.QtCore import QCoreApplication, QEvent, QLocale, Qt
 from PyQt6.QtWidgets import QApplication
 
 # Re-export all symbols so that tests, shortcuts, and any external scripts
@@ -62,7 +62,9 @@ def main() -> int:
     QApplication.setOrganizationName(ORG_NAME)
     QApplication.setApplicationVersion(APP_VERSION)
 
+    QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     app = QApplication(sys.argv)
+    app.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
     app.arkbrowse_windows = []  # keep strong references so windows aren't GC'd
     app.arkbrowse_session_policy = BrowserSessionPolicy()
     app.arkbrowse_profile = None

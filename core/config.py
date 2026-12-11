@@ -6,11 +6,29 @@ import os
 import sys
 
 APP_NAME = "arkBrowse"
-APP_VERSION = "1.1.0"
+APP_VERSION = "2.0.0"
 ORG_NAME = "arkBrowse"
-SETTINGS_VERSION = 2
+SETTINGS_VERSION = 3
 
 NEW_TAB_URL = "arkbrowse://newtab"
+
+# Explicit LTR English Accept-Language and clean Chromium User-Agent so sites
+# like YouTube, LinkedIn, and Facebook render in standard Left-to-Right layout
+# instead of falling back to regional RTL or legacy views.
+DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.9"
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/140.0.0.0 Safari/537.36"
+)
+
+DEFAULT_BOOKMARKS = [
+    {"title": "GitHub", "url": "https://github.com"},
+    {"title": "Stack Overflow", "url": "https://stackoverflow.com"},
+    {"title": "MDN Web Docs", "url": "https://developer.mozilla.org"},
+    {"title": "YouTube", "url": "https://www.youtube.com"},
+    {"title": "LinkedIn", "url": "https://www.linkedin.com"},
+]
 
 DEFAULT_SETTINGS = {
     "theme_name": "Obsidian Dark",
@@ -20,6 +38,8 @@ DEFAULT_SETTINGS = {
     "force_https_enabled": True,
     "javascript_enabled": True,
     "autoplay_requires_user_gesture": True,
+    "accept_language": DEFAULT_ACCEPT_LANGUAGE,
+    "bookmarks": list(DEFAULT_BOOKMARKS),
 }
 
 SEARCH_ENGINES = {
@@ -33,65 +53,73 @@ SEARCH_ENGINES = {
 
 THEME_PALETTES = {
     "Obsidian Dark": {
-        "bg": "#0D0D0D",
-        "panel": "#161618",
-        "elevated": "#222225",
-        "border": "#2C2C30",
-        "text": "#E8E8EA",
-        "text_dim": "#9A9AA2",
+        "bg": "#0B0C10",
+        "panel": "#13151B",
+        "elevated": "#1C1F28",
+        "hover": "#252936",
+        "border": "#2A2E3B",
+        "text": "#EDF0F7",
+        "text_dim": "#8E96A8",
         "accent": "#00E5FF",
-        "accent_hover": "#33ECFF",
-        "accent_text": "#0D0D0D",
+        "accent_hover": "#38ECFF",
+        "accent_text": "#0B0C10",
         "danger": "#FF5C5C",
+        "success": "#22C55E",
     },
     "Dark Slate": {
-        "bg": "#12161C",
-        "panel": "#1B212B",
-        "elevated": "#262E3A",
-        "border": "#333D4C",
-        "text": "#E4E9F0",
-        "text_dim": "#8FA0B3",
+        "bg": "#0F141B",
+        "panel": "#171E28",
+        "elevated": "#212A38",
+        "hover": "#2B3648",
+        "border": "#303C4E",
+        "text": "#E6ECF4",
+        "text_dim": "#8FA1B8",
         "accent": "#3B82F6",
-        "accent_hover": "#5C96F8",
+        "accent_hover": "#60A5FA",
         "accent_text": "#0B0F14",
         "danger": "#F87171",
+        "success": "#34D399",
     },
     "Cyberpunk Neon": {
-        "bg": "#08060C",
-        "panel": "#140B1F",
-        "elevated": "#1F1330",
-        "border": "#3A2050",
-        "text": "#F2E9FF",
-        "text_dim": "#B08FE0",
+        "bg": "#08060D",
+        "panel": "#130B1F",
+        "elevated": "#1E1230",
+        "hover": "#2B1A44",
+        "border": "#3D2259",
+        "text": "#F5EDFF",
+        "text_dim": "#B291E3",
         "accent": "#FF2E9F",
-        "accent_hover": "#FF5CB6",
-        "accent_text": "#08060C",
+        "accent_hover": "#FF5EB6",
+        "accent_text": "#08060D",
         "danger": "#FF4D4D",
+        "success": "#00F5D4",
     },
     "Classic Light": {
-        "bg": "#F5F6F8",
+        "bg": "#F4F6F9",
         "panel": "#FFFFFF",
-        "elevated": "#ECEEF1",
-        "border": "#D7DBE0",
-        "text": "#1A1D21",
-        "text_dim": "#5B6270",
+        "elevated": "#EAECEF",
+        "hover": "#DFE3E8",
+        "border": "#D1D6DE",
+        "text": "#16191D",
+        "text_dim": "#5A6270",
         "accent": "#2563EB",
         "accent_hover": "#3B76F0",
         "accent_text": "#FFFFFF",
         "danger": "#DC2626",
+        "success": "#16A34A",
     },
 }
 
-INCOGNITO_ACCENT = "#7C3AED"
+INCOGNITO_ACCENT = "#8B5CF6"
 
 
 def resource_path(relative_path: str) -> str:
     """Resolve a bundled resource whether running from source or PyInstaller bundle."""
-    base_path = getattr(sys, "_MEIPASS", os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-    # Check directly beside script first
-    direct = os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")), relative_path)
+    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    direct = os.path.join(root_dir, relative_path)
     if os.path.exists(direct):
         return direct
+    base_path = getattr(sys, "_MEIPASS", root_dir)
     return os.path.join(base_path, relative_path)
 
 

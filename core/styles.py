@@ -1,4 +1,4 @@
-"""Styling, QSS stylesheet building, and SVG icons for arkBrowse."""
+"""Styling, QSS stylesheet building, and crisp vector SVG icons for arkBrowse."""
 
 from __future__ import annotations
 
@@ -87,24 +87,107 @@ _ICON_PATHS: dict[str, str] = {
         '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke="{c}" stroke-width="2" fill="none"/>'
     ),
     "link": (
-        '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
-        '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
+        '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" '
+        'stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
+        '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" '
+        'stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
+    ),
+    "star": (
+        '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 '
+        '5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke="{c}" stroke-width="2" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "star_filled": (
+        '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 '
+        '5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke="{c}" stroke-width="2" '
+        'fill="{c}" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "sidebar": (
+        '<rect x="3" y="3" width="18" height="18" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
+        '<line x1="15" y1="3" x2="15" y2="21" stroke="{c}" stroke-width="2"/>'
+    ),
+    "devtools": (
+        '<polyline points="16 18 22 12 16 6" stroke="{c}" stroke-width="2" fill="none" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+        '<polyline points="8 6 2 12 8 18" stroke="{c}" stroke-width="2" fill="none" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "search": (
+        '<circle cx="11" cy="11" r="7" stroke="{c}" stroke-width="2" fill="none"/>'
+        '<line x1="21" y1="21" x2="16.65" y2="16.65" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
+    ),
+    "command": (
+        '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6'
+        'a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 '
+        '3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z" stroke="{c}" stroke-width="1.8" fill="none"/>'
+    ),
+    "shield": (
+        '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke="{c}" '
+        'stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "download": (
+        '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" stroke="{c}" '
+        'stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<polyline points="7 10 12 15 17 10" stroke="{c}" stroke-width="2" fill="none" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+        '<line x1="12" y1="15" x2="12" y2="3" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
+    ),
+    "close": (
+        '<line x1="18" y1="6" x2="6" y2="18" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
+        '<line x1="6" y1="6" x2="18" y2="18" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
+    ),
+    "up": (
+        '<polyline points="18 15 12 9 6 15" stroke="{c}" stroke-width="2" fill="none" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "down": (
+        '<polyline points="6 9 12 15 18 9" stroke="{c}" stroke-width="2" fill="none" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "inspect": (
+        '<rect x="3" y="3" width="18" height="18" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
+        '<path d="M12 12l7 7M12 12l2.5 7 1.8-2.7L19 14.5 12 12z" stroke="{c}" stroke-width="1.6" fill="{c}"/>'
+    ),
+    "code": (
+        '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="{c}" stroke-width="2" fill="none"/>'
+        '<polyline points="14 2 14 8 20 8" stroke="{c}" stroke-width="2" fill="none"/>'
+        '<polyline points="10 13 8 15 10 17" stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
+        '<polyline points="14 13 16 15 14 17" stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
+    ),
+    "cut": (
+        '<circle cx="6" cy="6" r="3" stroke="{c}" stroke-width="2" fill="none"/>'
+        '<circle cx="6" cy="18" r="3" stroke="{c}" stroke-width="2" fill="none"/>'
+        '<line x1="20" y1="4" x2="8.12" y2="15.88" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
+        '<line x1="14.47" y1="14.48" x2="20" y2="20" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
+        '<line x1="8.12" y1="8.12" x2="12" y2="12" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
+    ),
+    "paste": (
+        '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" '
+        'stroke="{c}" stroke-width="2" fill="none"/>'
+        '<rect x="8" y="2" width="8" height="4" rx="1" stroke="{c}" stroke-width="2" fill="none"/>'
+    ),
+    "plus": (
+        '<line x1="12" y1="5" x2="12" y2="19" stroke="{c}" stroke-width="2.2" stroke-linecap="round"/>'
+        '<line x1="5" y1="12" x2="19" y2="12" stroke="{c}" stroke-width="2.2" stroke-linecap="round"/>'
     ),
 }
 
 
-def make_svg_icon(icon_name: str, color: str, size: int = 22) -> QIcon:
-    """Render an SVG icon with the given color."""
+def make_svg_icon(icon_name: str, color: str, size: int = 20) -> QIcon:
+    """Render an SVG icon with the given color at high-DPI quality."""
     if icon_name not in _ICON_PATHS:
         return QIcon()
     inner = _ICON_PATHS[icon_name].format(c=color)
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{inner}</svg>'
     renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
-    pixmap = QPixmap(size, size)
+    # Render at 2x for crisp HiDPI scaling
+    px_size = size * 2
+    pixmap = QPixmap(px_size, px_size)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     renderer.render(painter)
     painter.end()
+    pixmap.setDevicePixelRatio(2.0)
     return QIcon(pixmap)
 
 
@@ -125,9 +208,10 @@ def apply_windows_titlebar_theme(window, dark: bool) -> None:
 
 
 def build_stylesheet(palette: dict, incognito: bool = False) -> str:
-    """Turn a flat color palette into a full QSS stylesheet string."""
+    """Turn a flat color palette into a full modern QSS stylesheet string."""
     accent = INCOGNITO_ACCENT if incognito else palette["accent"]
     accent_hover = accent if incognito else palette["accent_hover"]
+    hover_bg = palette.get("hover", palette["elevated"])
 
     return f"""
     QMainWindow, QDialog {{
@@ -138,7 +222,7 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
     QWidget {{
         color: {palette['text']};
         font-family: "Segoe UI", "Inter", "Helvetica Neue", Arial, sans-serif;
-        font-size: 10.5pt;
+        font-size: 10pt;
     }}
 
     /* ---- Toolbar / navigation header ---- */
@@ -146,35 +230,62 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         background-color: {palette['panel']};
         border: none;
         border-bottom: 1px solid {palette['border']};
-        padding: 6px 8px;
-        spacing: 6px;
+        padding: 5px 8px;
+        spacing: 4px;
     }}
     QToolBar QToolButton {{
         background-color: transparent;
         border: none;
         border-radius: 8px;
-        padding: 6px 8px;
+        padding: 6px;
         color: {palette['text']};
     }}
     QToolBar QToolButton:hover {{
-        background-color: {palette['elevated']};
+        background-color: {hover_bg};
     }}
     QToolBar QToolButton:pressed {{
         background-color: {accent};
         color: {palette['accent_text']};
     }}
-
-    QLabel#LogoLabel {{
-        padding: 0 10px 0 2px;
+    QToolBar QToolButton:checked {{
+        background-color: {palette['elevated']};
+        border: 1px solid {accent};
     }}
+
     QLabel#SecurityIcon {{
-        padding: 0 4px;
-        font-size: 12pt;
+        padding: 0 6px 0 8px;
     }}
     QLabel#IncognitoBadge {{
+        background-color: {palette['elevated']};
         color: {accent};
+        border: 1px solid {accent};
+        border-radius: 6px;
+        font-weight: 700;
+        font-size: 9pt;
+        padding: 3px 9px;
+        margin-right: 4px;
+    }}
+    QLabel#ZoomBadge {{
+        background-color: {palette['elevated']};
+        color: {accent};
+        border: 1px solid {palette['border']};
+        border-radius: 6px;
+        font-size: 8.5pt;
         font-weight: 600;
-        padding: 0 8px;
+        padding: 2px 7px;
+    }}
+    QPushButton#ShieldButton {{
+        background-color: {palette['elevated']};
+        border: 1px solid {palette['border']};
+        border-radius: 8px;
+        padding: 4px 9px;
+        font-size: 9pt;
+        font-weight: 600;
+        color: {palette['text']};
+    }}
+    QPushButton#ShieldButton:hover {{
+        border-color: {accent};
+        background-color: {hover_bg};
     }}
 
     /* ---- Omnibox ---- */
@@ -182,13 +293,29 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         background-color: {palette['elevated']};
         border: 1px solid {palette['border']};
         border-radius: 10px;
-        padding: 7px 12px;
+        padding: 7px 14px;
         color: {palette['text']};
+        font-size: 10.5pt;
         selection-background-color: {accent};
         selection-color: {palette['accent_text']};
     }}
+    QLineEdit#Omnibox:hover {{
+        border-color: {palette['text_dim']};
+    }}
     QLineEdit#Omnibox:focus {{
-        border: 1px solid {accent};
+        border: 1.5px solid {accent};
+        background-color: {palette['bg']};
+    }}
+
+    /* ---- Progress bar ---- */
+    QProgressBar#LoadProgress {{
+        background-color: {palette['panel']};
+        border: none;
+        max-height: 2px;
+        min-height: 2px;
+    }}
+    QProgressBar#LoadProgress::chunk {{
+        background-color: {accent};
     }}
 
     /* ---- Context Menu ---- */
@@ -196,18 +323,18 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         background-color: {palette['panel']};
         color: {palette['text']};
         border: 1px solid {palette['border']};
-        border-radius: 8px;
-        padding: 6px 4px;
+        border-radius: 10px;
+        padding: 6px 5px;
     }}
     QMenu::item {{
         background-color: transparent;
-        padding: 6px 28px 6px 12px;
-        border-radius: 5px;
-        margin: 1px 4px;
-        font-size: 10pt;
+        padding: 7px 26px 7px 12px;
+        border-radius: 6px;
+        margin: 1px 3px;
+        font-size: 9.8pt;
     }}
     QMenu::item:selected {{
-        background-color: {palette['elevated']};
+        background-color: {hover_bg};
         color: {palette['text']};
     }}
     QMenu::item:disabled {{
@@ -216,23 +343,92 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
     QMenu::separator {{
         height: 1px;
         background-color: {palette['border']};
-        margin: 4px 8px;
+        margin: 5px 8px;
     }}
 
-    /* ---- Generic buttons (settings dialog etc.) ---- */
+    /* ---- Find Bar ---- */
+    QFrame#FindBar {{
+        background-color: {palette['panel']};
+        border-bottom: 1px solid {palette['border']};
+    }}
+    QLineEdit#FindInput {{
+        background-color: {palette['elevated']};
+        border: 1px solid {palette['border']};
+        border-radius: 7px;
+        padding: 4px 10px;
+        min-width: 220px;
+    }}
+    QLineEdit#FindInput:focus {{
+        border-color: {accent};
+    }}
+
+    /* ---- Technical & Productivity Sidebar ---- */
+    QFrame#SidePanel {{
+        background-color: {palette['panel']};
+        border-left: 1px solid {palette['border']};
+    }}
+    QListWidget#SideList {{
+        background-color: transparent;
+        border: none;
+        outline: none;
+    }}
+    QListWidget#SideList::item {{
+        background-color: {palette['elevated']};
+        border: 1px solid transparent;
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin: 3px 6px;
+    }}
+    QListWidget#SideList::item:hover {{
+        background-color: {hover_bg};
+        border-color: {palette['border']};
+    }}
+    QListWidget#SideList::item:selected {{
+        border-color: {accent};
+        background-color: {hover_bg};
+    }}
+
+    /* ---- Command Palette ---- */
+    QDialog#CommandPalette {{
+        background-color: {palette['panel']};
+        border: 1.5px solid {accent};
+        border-radius: 12px;
+    }}
+    QLineEdit#CommandInput {{
+        background-color: {palette['elevated']};
+        border: 1px solid {palette['border']};
+        border-radius: 8px;
+        padding: 10px 14px;
+        font-size: 11pt;
+    }}
+    QLineEdit#CommandInput:focus {{
+        border-color: {accent};
+    }}
+
+    /* ---- Generic buttons ---- */
     QPushButton {{
         background-color: {palette['elevated']};
         border: 1px solid {palette['border']};
         border-radius: 8px;
-        padding: 7px 14px;
+        padding: 6px 12px;
         color: {palette['text']};
     }}
     QPushButton:hover {{
         border: 1px solid {accent};
+        background-color: {hover_bg};
     }}
     QPushButton:pressed {{
         background-color: {accent};
         color: {palette['accent_text']};
+    }}
+    QPushButton#IconFlatBtn {{
+        background-color: transparent;
+        border: none;
+        border-radius: 6px;
+        padding: 4px 6px;
+    }}
+    QPushButton#IconFlatBtn:hover {{
+        background-color: {hover_bg};
     }}
     QPushButton#PrimaryButton {{
         background-color: {accent};
@@ -244,35 +440,57 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         background-color: {accent_hover};
     }}
 
-    /* ---- Tabs ---- */
+    /* ---- Tabs (modern rounded pill/browser tabs) ---- */
     QTabWidget::pane {{
         border: none;
         background-color: {palette['bg']};
     }}
     QTabBar {{
         background-color: {palette['panel']};
+        qproperty-drawBase: 0;
     }}
     QTabBar::tab {{
         background-color: {palette['panel']};
         color: {palette['text_dim']};
-        border: none;
-        border-right: 1px solid {palette['border']};
-        padding: 8px 16px;
-        min-width: 120px;
-        max-width: 220px;
+        border: 1px solid transparent;
+        border-bottom: none;
+        border-top-left-radius: 10px;
+        border-top-right-radius: 10px;
+        padding: 7px 14px;
+        margin: 4px 2px 0px 2px;
+        min-width: 130px;
+        max-width: 230px;
     }}
     QTabBar::tab:selected {{
         background-color: {palette['bg']};
         color: {palette['text']};
-        border-bottom: 2px solid {accent};
+        border-color: {palette['border']};
+        border-top: 2px solid {accent};
+        font-weight: 600;
     }}
     QTabBar::tab:hover:!selected {{
-        background-color: {palette['elevated']};
+        background-color: {hover_bg};
         color: {palette['text']};
     }}
     QTabBar::close-button {{
         subcontrol-position: right;
+        border-radius: 4px;
         padding: 2px;
+        margin-left: 4px;
+    }}
+    QTabBar::close-button:hover {{
+        background-color: {hover_bg};
+    }}
+    QPushButton#NewTabButton {{
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        padding: 0px;
+        margin: 3px 6px 3px 2px;
+    }}
+    QPushButton#NewTabButton:hover {{
+        background-color: {hover_bg};
+        border-color: {palette['border']};
     }}
 
     /* ---- Forms (settings dialog) ---- */
@@ -307,7 +525,7 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
     }}
     QLabel#SectionTitle {{
         font-weight: 600;
-        font-size: 11.5pt;
+        font-size: 11pt;
         padding-top: 6px;
     }}
     QLabel#HintLabel {{
@@ -316,14 +534,23 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         padding: 4px 0;
     }}
 
+    QSplitter::handle {{
+        background-color: {palette['border']};
+        height: 3px;
+        width: 3px;
+    }}
+    QSplitter::handle:hover {{
+        background-color: {accent};
+    }}
+
     QScrollBar:vertical {{
         background: {palette['panel']};
-        width: 10px;
+        width: 8px;
         margin: 0;
     }}
     QScrollBar::handle:vertical {{
         background: {palette['elevated']};
-        border-radius: 5px;
+        border-radius: 4px;
         min-height: 24px;
     }}
     QScrollBar::handle:vertical:hover {{

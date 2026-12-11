@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections import deque
 from PyQt6.QtCore import QUrl
 from PyQt6.QtWebEngineCore import QWebEngineUrlRequestInterceptor
 
@@ -92,6 +93,9 @@ class BrowserSessionPolicy:
 
     def __init__(self):
         self.http_exceptions: set[str] = set()
+        self.blocked_count: int = 0
+        self.https_upgraded_count: int = 0
+        self.recent_blocked: deque[str] = deque(maxlen=40)
 
     @staticmethod
     def _key(url: QUrl) -> str:
@@ -104,6 +108,14 @@ class BrowserSessionPolicy:
 
     def allow_http(self, url: QUrl) -> None:
         self.http_exceptions.add(self._key(url))
+
+    def record_blocked(self, host: str) -> None:
+        self.blocked_count += 1
+        if host:
+            self.recent_blocked.appendleft(host)
+
+    def record_https_upgrade(self) -> None:
+        self.https_upgraded_count += 1
 
 
 class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
@@ -154,6 +166,7 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
             host = url.host()
 
             if self.settings_manager.get("adblock_enabled") and host and self._is_blocked_host(host):
+                self.session_policy.record_blocked(host)
                 info.block(True)
                 return
 
@@ -164,6 +177,7 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
                 and self._is_main_frame(info)
                 and not self.session_policy.allows_http(url)
             ):
+                self.session_policy.record_https_upgrade()
                 upgraded = QUrl(url)
                 upgraded.setScheme("https")
                 info.redirect(upgraded)

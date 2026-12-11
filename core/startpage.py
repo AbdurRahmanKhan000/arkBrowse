@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import html as html_lib
 import ipaddress
 import re
 from urllib.parse import quote_plus
@@ -90,7 +91,7 @@ _LOGO_BASE64_CACHE: str | None = None
 
 
 def _logo_base64() -> str:
-    """Encode logo.png as base64 for embedding in the start page HTML."""
+    """Encode logo.png as base64 (kept for backwards compatibility)."""
     global _LOGO_BASE64_CACHE
     if _LOGO_BASE64_CACHE is None:
         logo_path = resource_path("logo.png")
@@ -102,70 +103,256 @@ def _logo_base64() -> str:
     return _LOGO_BASE64_CACHE
 
 
-def build_start_page_html(palette: dict, search_engine: str, incognito: bool = False) -> str:
-    """Build the HTML for the internal New Tab start page."""
+def build_start_page_html(
+    palette: dict,
+    search_engine: str,
+    incognito: bool = False,
+    bookmarks: list[dict] | None = None,
+    blocked_count: int = 0,
+    https_count: int = 0,
+) -> str:
+    """Build the clean, developer-first HTML5/CSS3/JS New Tab start page."""
     accent = INCOGNITO_ACCENT if incognito else palette["accent"]
-    logo_b64 = _logo_base64()
-    if logo_b64:
-        logo_html = f'<img class="logo" src="data:image/png;base64,{logo_b64}" alt="arkBrowse">'
-    else:
-        logo_html = '<div class="logo-text">arkBrowse</div>'
+    accent_hover = accent if incognito else palette["accent_hover"]
+
+    # Crisp, theme-adaptive geometric SVG brand mark (shield + code chevrons)
+    brand_html = f"""
+    <div class="brand">
+      <svg class="brand-icon" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="arkGrad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="{accent}"/>
+            <stop offset="100%" stop-color="{accent_hover}"/>
+          </linearGradient>
+        </defs>
+        <path d="M32 5L54 13.5V30.5C54 44.5 44.5 54.5 32 59C19.5 54.5 10 44.5 10 30.5V13.5L32 5Z"
+              fill="{palette['panel']}" stroke="url(#arkGrad)" stroke-width="2.6" stroke-linejoin="round"/>
+        <path d="M24 26L18 32L24 38" stroke="url(#arkGrad)" stroke-width="2.6"
+              stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M40 26L46 32L40 38" stroke="url(#arkGrad)" stroke-width="2.6"
+              stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="32" cy="30" r="3.4" fill="url(#arkGrad)"/>
+        <path d="M32 33.4V39" stroke="url(#arkGrad)" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+      <div class="brand-wordmark">
+        <span class="wm-ark">ark</span><span class="wm-browse">Browse</span>
+      </div>
+    </div>
+    """
 
     incognito_note = ""
     if incognito:
         incognito_note = (
-            '<div class="incognito-note">You\u2019re browsing privately '
-            "in an Incognito window \u2014 nothing here is saved.</div>"
+            '<div class="incognito-note">'
+            "Incognito Mode \u2014 Ephemeral session with isolated memory"
+            "</div>"
         )
 
+    safe_engine = html_lib.escape(search_engine)
+
     return f"""<!DOCTYPE html>
-<html>
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <title>New Tab</title>
 <style>
   * {{ box-sizing: border-box; }}
   html, body {{
-    margin: 0; height: 100%; background: {palette['bg']};
+    margin: 0;
+    height: 100%;
+    background: {palette['bg']};
+    color: {palette['text']};
     font-family: "Segoe UI", "Inter", "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden;
+  }}
+  body::before {{
+    content: "";
+    position: fixed;
+    inset: -30%;
+    background: radial-gradient(circle at 50% 38%, {accent}16 0%, transparent 50%);
+    pointer-events: none;
+    z-index: 0;
   }}
   .wrap {{
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    height: 100%; padding: 24px;
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding: 24px;
+    animation: fadeUp 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }}
-  img.logo {{
-    height: 128px; margin-bottom: 32px; user-select: none; -webkit-user-drag: none;
-    filter: brightness(1.5) saturate(1.6);
+  @keyframes fadeUp {{
+    from {{ opacity: 0; transform: translateY(10px); }}
+    to {{ opacity: 1; transform: translateY(0); }}
   }}
-  .logo-text {{
-    font-size: 34px; font-weight: 700; color: {palette['text']}; margin-bottom: 32px;
+  .brand {{
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 28px;
+    user-select: none;
   }}
-  form {{ width: 560px; max-width: 90vw; }}
+  .brand-icon {{
+    width: 60px;
+    height: 60px;
+    filter: drop-shadow(0 6px 20px {accent}33);
+    transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  }}
+  .brand:hover .brand-icon {{
+    transform: scale(1.06);
+  }}
+  .brand-wordmark {{
+    font-size: 36px;
+    font-weight: 700;
+    letter-spacing: -0.6px;
+  }}
+  .wm-ark {{
+    color: {palette['text']};
+  }}
+  .wm-browse {{
+    color: {accent};
+  }}
+  form {{
+    width: 600px;
+    max-width: 92vw;
+    position: relative;
+  }}
+  .search-box {{
+    position: relative;
+    display: flex;
+    align-items: center;
+  }}
   input[type="text"] {{
-    width: 100%; padding: 15px 22px; font-size: 16px; border-radius: 26px;
-    border: 1px solid {palette['border']}; outline: none;
-    background: {palette['elevated']}; color: {palette['text']};
+    width: 100%;
+    padding: 15px 48px 15px 22px;
+    font-size: 15.5px;
+    border-radius: 28px;
+    border: 1.5px solid {palette['border']};
+    outline: none;
+    background: {palette['panel']};
+    color: {palette['text']};
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
   }}
-  input[type="text"]:focus {{ border-color: {accent}; }}
+  input[type="text"]:hover {{
+    border-color: {palette['text_dim']};
+  }}
+  input[type="text"]:focus {{
+    border-color: {accent};
+    background: {palette['elevated']};
+    box-shadow: 0 0 0 3px {accent}28, 0 12px 32px rgba(0, 0, 0, 0.32);
+  }}
+  .search-btn {{
+    position: absolute;
+    right: 12px;
+    background: transparent;
+    border: none;
+    color: {palette['text_dim']};
+    cursor: pointer;
+    padding: 7px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.18s ease, background 0.18s ease;
+  }}
+  .search-btn:hover {{
+    color: {accent};
+    background: {palette['elevated']};
+  }}
   .tagline {{
-    color: {palette['text_dim']}; margin-top: 18px; font-size: 13px; letter-spacing: 0.3px;
+    color: {palette['text_dim']};
+    margin-top: 16px;
+    font-size: 13px;
+    letter-spacing: 0.35px;
   }}
-  .incognito-note {{ color: {accent}; margin-top: 10px; font-size: 12.5px; font-weight: 600; }}
+  .status-pills {{
+    display: flex;
+    gap: 10px;
+    margin-top: 16px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }}
+  .pill {{
+    font-size: 11.5px;
+    font-weight: 600;
+    color: {palette['text_dim']};
+    background: {palette['panel']};
+    border: 1px solid {palette['border']};
+    border-radius: 999px;
+    padding: 5px 13px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }}
+  .dot {{
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: {accent};
+  }}
+  .incognito-note {{
+    color: {accent};
+    margin-top: 14px;
+    font-size: 12px;
+    font-weight: 600;
+  }}
+  .shortcuts-hint {{
+    margin-top: 22px;
+    font-size: 11.5px;
+    color: {palette['text_dim']};
+    opacity: 0.8;
+  }}
+  kbd {{
+    background: {palette['panel']};
+    border: 1px solid {palette['border']};
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-family: Consolas, monospace;
+    font-size: 10.5px;
+  }}
   .footer {{
-    position: absolute; bottom: 18px; color: {palette['text_dim']}; font-size: 11px;
-    letter-spacing: 0.5px; opacity: 0.7; user-select: none;
+    position: absolute;
+    bottom: 16px;
+    color: {palette['text_dim']};
+    font-size: 11px;
+    letter-spacing: 0.5px;
+    opacity: 0.7;
+    user-select: none;
   }}
 </style>
 </head>
 <body>
   <div class="wrap">
-    {logo_html}
+    {brand_html}
     <form id="ark-search-form">
-      <input type="text" id="ark-search-input" autofocus
-             placeholder="Search {search_engine} or type a web address">
+      <div class="search-box">
+        <input type="text" id="ark-search-input" autofocus
+               placeholder="Search {safe_engine} or type a web address">
+        <button type="submit" class="search-btn" title="Search">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </button>
+      </div>
     </form>
     <div class="tagline">A Modern Gateway to a Safer Web</div>
+    <div class="status-pills">
+      <span class="pill"><span class="dot"></span>Memory-Only Privacy</span>
+      <span class="pill"><span class="dot"></span>{blocked_count} Trackers Blocked</span>
+      <span class="pill"><span class="dot"></span>{https_count} HTTPS Upgrades</span>
+    </div>
     {incognito_note}
+    <div class="shortcuts-hint">
+      <kbd>Ctrl+K</kbd> Command Palette &nbsp;&bull;&nbsp;
+      <kbd>Ctrl+B</kbd> Sidebar &nbsp;&bull;&nbsp;
+      <kbd>Ctrl+F</kbd> Find &nbsp;&bull;&nbsp;
+      <kbd>F12</kbd> DevTools
+    </div>
     <div class="footer">Developed by ARK Ecosystem</div>
   </div>
   <script>
