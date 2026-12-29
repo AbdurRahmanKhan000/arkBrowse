@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+import json
 import os
 from PyQt6.QtCore import QPoint, QTimer, QUrl
 from PyQt6.QtGui import QAction, QContextMenuEvent, QKeySequence
@@ -409,8 +411,19 @@ class BrowserView(QWebEngineView):
         print_action.triggered.connect(self._print_page)
         menu.addAction(print_action)
 
-        # --- Technical / Developer Actions ---
+        # --- Student / Research & Developer Actions ---
         menu.addSeparator()
+
+        if self.url().scheme() != "arkbrowse":
+            reader_act = QAction(make_svg_icon("reader", color, 16), "Reader / Focus mode", menu)
+            reader_act.setShortcut(QKeySequence("Alt+R"))
+            reader_act.triggered.connect(self.toggle_reader_mode)
+            menu.addAction(reader_act)
+
+        shot_act = QAction(make_svg_icon("camera", color, 16), "Capture screenshot...", menu)
+        shot_act.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        shot_act.triggered.connect(self.capture_screenshot)
+        menu.addAction(shot_act)
 
         if self.url().scheme() != "arkbrowse":
             source_action = QAction(make_svg_icon("code", color, 16), "View page source", menu)
@@ -424,6 +437,87 @@ class BrowserView(QWebEngineView):
         menu.addAction(inspect_action)
 
         menu.exec(event.globalPos())
+
+    def toggle_reader_mode(self) -> None:
+        """Toggle a clean, theme-matched Reader / Focus Mode overlay on the current page."""
+        if self.url().scheme() == "arkbrowse":
+            return
+        theme_name = self._window.settings_manager.get("theme_name")
+        palette = THEME_PALETTES.get(theme_name, THEME_PALETTES["Obsidian Dark"])
+        bg = json.dumps(palette["bg"])
+        panel = json.dumps(palette["panel"])
+        text = json.dumps(palette["text"])
+        dim = json.dumps(palette["text_dim"])
+        accent = json.dumps(palette["accent"])
+        border = json.dumps(palette["border"])
+
+        js = f"""(function() {{
+          var existing = document.getElementById('__ark_reader_overlay');
+          if (existing) {{ existing.remove(); document.body.style.overflow = ''; return; }}
+          var src = document.querySelector('article') || document.querySelector('main') || document.querySelector('[role="main"]') || document.body;
+          var title = document.querySelector('h1') ? document.querySelector('h1').innerText : document.title;
+          var blocks = src.querySelectorAll('h1,h2,h3,h4,p,pre,code,blockquote,ul,ol,li');
+          var html = '';
+          if (blocks.length > 0) {{
+            var seen = new Set();
+            blocks.forEach(function(el) {{
+              if (el.closest('nav,header,footer,aside,.sidebar,.ad,[role="navigation"]')) return;
+              if (el.tagName === 'LI' && el.parentElement && seen.has(el.parentElement)) return;
+              var t = el.innerText ? el.innerText.trim() : '';
+              if (t.length < 2) return;
+              seen.add(el);
+              if (el.tagName === 'PRE') html += '<pre>' + el.innerText.replace(/</g,'&lt;') + '</pre>';
+              else if (/^H[1-4]$/.test(el.tagName)) html += '<' + el.tagName.toLowerCase() + '>' + t.replace(/</g,'&lt;') + '</' + el.tagName.toLowerCase() + '>';
+              else if (el.tagName === 'BLOCKQUOTE') html += '<blockquote>' + t.replace(/</g,'&lt;') + '</blockquote>';
+              else if (el.tagName === 'UL' || el.tagName === 'OL') html += '<' + el.tagName.toLowerCase() + '>' + el.innerHTML + '</' + el.tagName.toLowerCase() + '>';
+              else if (el.tagName === 'P') html += '<p>' + t.replace(/</g,'&lt;') + '</p>';
+            }});
+          }}
+          if (!html) html = '<p>' + (src.innerText || '').replace(/</g,'&lt;').replace(/\\n+/g,'</p><p>') + '</p>';
+          var ov = document.createElement('div');
+          ov.id = '__ark_reader_overlay';
+          ov.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow-y:auto;background:' + {bg} + ';color:' + {text} + ';font-family:Georgia,"Segoe UI",serif;line-height:1.75;padding:32px 20px 80px 20px;';
+          ov.innerHTML = '<div id="__ark_reader_bar" style="max-width:740px;margin:0 auto 28px auto;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:' + {panel} + ';border:1px solid ' + {border} + ';border-radius:10px;font-family:Segoe UI,sans-serif;font-size:13px;">'
+            + '<span style="color:' + {accent} + ';font-weight:700;">arkBrowse Reader Mode</span>'
+            + '<div style="display:flex;gap:8px;align-items:center;">'
+            + '<button id="__ark_r_dec" style="padding:4px 10px;border-radius:6px;border:1px solid ' + {border} + ';background:transparent;color:' + {text} + ';cursor:pointer;">A-</button>'
+            + '<button id="__ark_r_inc" style="padding:4px 10px;border-radius:6px;border:1px solid ' + {border} + ';background:transparent;color:' + {text} + ';cursor:pointer;">A+</button>'
+            + '<button id="__ark_r_exit" style="padding:4px 12px;border-radius:6px;border:none;background:' + {accent} + ';color:' + {bg} + ';font-weight:600;cursor:pointer;">Exit</button>'
+            + '</div></div>'
+            + '<article id="__ark_r_body" style="max-width:740px;margin:0 auto;font-size:18px;">'
+            + '<h1 style="font-size:1.9em;line-height:1.25;margin-bottom:18px;">' + title.replace(/</g,'&lt;') + '</h1>'
+            + '<div style="color:' + {dim} + ';font-size:13px;margin-bottom:26px;font-family:Segoe UI,sans-serif;">' + location.href + '</div>'
+            + html + '</article>';
+          document.body.appendChild(ov);
+          document.body.style.overflow = 'hidden';
+          var sz = 18;
+          var bodyEl = document.getElementById('__ark_r_body');
+          document.getElementById('__ark_r_inc').onclick = function() {{ sz = Math.min(28, sz + 2); bodyEl.style.fontSize = sz + 'px'; }};
+          document.getElementById('__ark_r_dec').onclick = function() {{ sz = Math.max(13, sz - 2); bodyEl.style.fontSize = sz + 'px'; }};
+          document.getElementById('__ark_r_exit').onclick = function() {{ ov.remove(); document.body.style.overflow = ''; }};
+        }})();"""
+        self.page().runJavaScript(js)
+        if hasattr(self._window, "show_toast"):
+            self._window.show_toast("Toggled Reader Mode (Alt+R)")
+
+    def capture_screenshot(self) -> None:
+        """Capture the current viewport as a crisp PNG file."""
+        pixmap = self.grab()
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        default_dir = os.path.expanduser("~/Pictures")
+        if not os.path.exists(default_dir):
+            default_dir = os.path.expanduser("~/Downloads")
+        default_path = os.path.join(default_dir, f"arkBrowse_{stamp}.png")
+        file_path, _ = QFileDialog.getSaveFileName(
+            self._window,
+            "Save Screenshot",
+            default_path,
+            "PNG Image (*.png);;All Files (*.*)",
+        )
+        if file_path:
+            pixmap.save(file_path, "PNG")
+            if hasattr(self._window, "show_toast"):
+                self._window.show_toast(f"Screenshot saved: {os.path.basename(file_path)}")
 
     def _view_source(self) -> None:
         current = self.url().toString()

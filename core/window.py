@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSplitter,
+    QTabBar,
     QTabWidget,
     QToolBar,
     QVBoxLayout,
@@ -231,13 +232,29 @@ class BrowserWindow(QMainWindow):
         self.tabs.setCornerWidget(self.new_tab_btn, Qt.Corner.TopRightCorner)
 
         self.main_splitter.addWidget(self.tabs)
-        content_row.addWidget(self.main_splitter, 1)
+
+        self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.workspace_splitter.setChildrenCollapsible(False)
+        self.workspace_splitter.addWidget(self.main_splitter)
+
+        self._build_split_panel()
+        self.workspace_splitter.addWidget(self.split_panel)
+        self.split_panel.hide()
+
+        content_row.addWidget(self.workspace_splitter, 1)
 
         self._build_sidebar()
         content_row.addWidget(self.side_panel)
 
         root_layout.addLayout(content_row, 1)
         self.setCentralWidget(root_widget)
+
+        self.toast_label = QLabel(self)
+        self.toast_label.setObjectName("ToastLabel")
+        self.toast_label.hide()
+        self._toast_timer = QTimer(self)
+        self._toast_timer.setSingleShot(True)
+        self._toast_timer.timeout.connect(self.toast_label.hide)
 
         self._build_toolbar()
         self._build_shortcuts()
@@ -523,6 +540,119 @@ class BrowserWindow(QMainWindow):
             self.profile.clearHttpCache()
             self._populate_sidebar()
 
+    # -- Split-Screen Study View, Tab Audio & Toast --------------------------
+
+    def _build_split_panel(self) -> None:
+        self.split_panel = QWidget()
+        layout = QVBoxLayout(self.split_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        header = QFrame()
+        header.setObjectName("SplitHeader")
+        h_layout = QHBoxLayout(header)
+        h_layout.setContentsMargins(6, 4, 6, 4)
+        h_layout.setSpacing(4)
+
+        self.split_back_btn = QPushButton()
+        self.split_back_btn.setObjectName("IconFlatBtn")
+        self.split_back_btn.clicked.connect(lambda: self.split_view.back())
+        h_layout.addWidget(self.split_back_btn)
+
+        self.split_fwd_btn = QPushButton()
+        self.split_fwd_btn.setObjectName("IconFlatBtn")
+        self.split_fwd_btn.clicked.connect(lambda: self.split_view.forward())
+        h_layout.addWidget(self.split_fwd_btn)
+
+        self.split_reload_btn = QPushButton()
+        self.split_reload_btn.setObjectName("IconFlatBtn")
+        self.split_reload_btn.clicked.connect(lambda: self.split_view.reload())
+        h_layout.addWidget(self.split_reload_btn)
+
+        self.split_omnibox = QLineEdit()
+        self.split_omnibox.setObjectName("SplitOmnibox")
+        self.split_omnibox.setPlaceholderText("Split view: enter URL or search...")
+        self.split_omnibox.returnPressed.connect(self._navigate_split_omnibox)
+        h_layout.addWidget(self.split_omnibox, 1)
+
+        self.split_close_btn = QPushButton()
+        self.split_close_btn.setObjectName("IconFlatBtn")
+        self.split_close_btn.setToolTip("Close Split View (Alt+S)")
+        self.split_close_btn.clicked.connect(lambda: self.toggle_split_view(force=False))
+        h_layout.addWidget(self.split_close_btn)
+
+        layout.addWidget(header)
+
+        self.split_view = BrowserView(self, self.profile)
+        self.split_view.urlChanged.connect(
+            lambda q: self.split_omnibox.setText("" if q.scheme() == "arkbrowse" else q.toString())
+        )
+        layout.addWidget(self.split_view, 1)
+
+    def toggle_split_view(self, force: bool | None = None) -> None:
+        show_now = (self.split_panel.isHidden()) if force is None else force
+        if show_now:
+            if not self.split_view.url().scheme():
+                self._show_start_page(self.split_view)
+            self.split_panel.show()
+            self.workspace_splitter.setSizes([660, 660])
+            self.split_action.setChecked(True)
+            self.split_omnibox.setFocus()
+        else:
+            self.split_panel.hide()
+            self.split_action.setChecked(False)
+
+    def _navigate_split_omnibox(self) -> None:
+        text = self.split_omnibox.text().strip()
+        if not text:
+            return
+        url = build_navigation_url(text, self.settings_manager.get("default_search_engine"))
+        target = self.prepare_http_navigation(url)
+        if target is not None:
+            self.split_view.setUrl(target)
+
+    def _apply_tab_button_icons(self, view: BrowserView) -> None:
+        theme_name = self.settings_manager.get("theme_name")
+        palette = THEME_PALETTES.get(theme_name, THEME_PALETTES["Obsidian Dark"])
+        color = palette["text"]
+        if hasattr(view, "_tab_close_btn"):
+            view._tab_close_btn.setIcon(make_svg_icon("close", color, 11))
+        if hasattr(view, "_tab_audio_btn"):
+            muted = view.page().isAudioMuted()
+            view._tab_audio_btn.setIcon(
+                make_svg_icon("volume_off" if muted else "volume_on", palette["accent"] if muted else color, 12)
+            )
+
+    def _on_tab_audible_changed(self, view: BrowserView, audible: bool) -> None:
+        if hasattr(view, "_tab_audio_btn"):
+            if audible or view.page().isAudioMuted():
+                view._tab_audio_btn.show()
+            else:
+                view._tab_audio_btn.hide()
+
+    def _toggle_mute_view(self, view: BrowserView) -> None:
+        muted = not view.page().isAudioMuted()
+        view.page().setAudioMuted(muted)
+        self._apply_tab_button_icons(view)
+        if hasattr(view, "_tab_audio_btn") and muted:
+            view._tab_audio_btn.show()
+        self.show_toast("Tab muted" if muted else "Tab unmuted")
+
+    def _toggle_mute_current_tab(self) -> None:
+        view = self.current_view()
+        if view is not None:
+            self._toggle_mute_view(view)
+
+    def show_toast(self, message: str, duration_ms: int = 2200) -> None:
+        self.toast_label.setText(message)
+        self.toast_label.adjustSize()
+        x = max(16, self.width() - self.toast_label.width() - 24)
+        y = max(60, self.height() - self.toast_label.height() - 22)
+        self.toast_label.move(x, y)
+        self.toast_label.raise_()
+        self.toast_label.show()
+        self._toast_timer.start(duration_ms)
+
     # -- DevTools Split Pane (F12) -------------------------------------------
 
     def open_devtools(self, view: BrowserView | None = None) -> None:
@@ -612,6 +742,22 @@ class BrowserWindow(QMainWindow):
         self.cmd_action.triggered.connect(self.open_command_palette)
         toolbar.addAction(self.cmd_action)
 
+        self.reader_action = QAction(self)
+        self.reader_action.setToolTip("Reader / Focus Mode (Alt+R)")
+        self.reader_action.triggered.connect(lambda: self.current_view() and self.current_view().toggle_reader_mode())
+        toolbar.addAction(self.reader_action)
+
+        self.split_action = QAction(self)
+        self.split_action.setCheckable(True)
+        self.split_action.setToolTip("Split-Screen Study View (Alt+S)")
+        self.split_action.triggered.connect(self.toggle_split_view)
+        toolbar.addAction(self.split_action)
+
+        self.screenshot_action = QAction(self)
+        self.screenshot_action.setToolTip("Capture Screenshot (Ctrl+Shift+S)")
+        self.screenshot_action.triggered.connect(lambda: self.current_view() and self.current_view().capture_screenshot())
+        toolbar.addAction(self.screenshot_action)
+
         self.sidebar_action = QAction(self)
         self.sidebar_action.setCheckable(True)
         self.sidebar_action.setToolTip("Toggle Sidebar: Bookmarks, Downloads, Privacy (Ctrl+B)")
@@ -656,6 +802,10 @@ class BrowserWindow(QMainWindow):
             (QKeySequence("Escape"), self.hide_find_bar),
             (QKeySequence("F12"), self.toggle_devtools),
             (QKeySequence("Ctrl+Shift+I"), self.toggle_devtools),
+            (QKeySequence("Alt+R"), lambda: self.current_view() and self.current_view().toggle_reader_mode()),
+            (QKeySequence("Alt+S"), self.toggle_split_view),
+            (QKeySequence("Ctrl+Shift+S"), lambda: self.current_view() and self.current_view().capture_screenshot()),
+            (QKeySequence("Ctrl+M"), self._toggle_mute_current_tab),
             (QKeySequence("Ctrl+U"), lambda: self.current_view() and self.current_view()._view_source()),
             (QKeySequence("Ctrl+R"), self._reload_current),
             (QKeySequence("F5"), self._reload_current),
@@ -694,6 +844,10 @@ class BrowserWindow(QMainWindow):
             ("New Incognito Window", "Ctrl+Shift+N", lambda: self._open_incognito_window()),
             ("Toggle Sidebar (Bookmarks / Downloads / Privacy)", "Ctrl+B", lambda: self.toggle_sidebar()),
             ("Toggle Developer Tools", "F12", self.toggle_devtools),
+            ("Toggle Reader / Focus Mode", "Alt+R", lambda: self.current_view() and self.current_view().toggle_reader_mode()),
+            ("Toggle Split-Screen Study View", "Alt+S", self.toggle_split_view),
+            ("Capture Page Screenshot", "Ctrl+Shift+S", lambda: self.current_view() and self.current_view().capture_screenshot()),
+            ("Mute / Unmute Current Tab", "Ctrl+M", self._toggle_mute_current_tab),
             ("Find in Page", "Ctrl+F", self.show_find_bar),
             ("Bookmark Current Page", "Ctrl+D", self._toggle_current_bookmark),
             ("Save Page As...", "Ctrl+S", lambda: self.current_view() and self.current_view().page().triggerAction(QWebEnginePage.WebAction.SavePage)),
@@ -759,6 +913,40 @@ class BrowserWindow(QMainWindow):
         view.loadStarted.connect(lambda v=view: self._on_load_started(v))
         view.loadProgress.connect(lambda pct, v=view: self._on_load_progress(v, pct))
         view.loadFinished.connect(lambda ok, v=view: self._on_load_finished(v, ok))
+
+        # Custom crisp tab buttons (Audio Mute + Close X) so the X is always visible
+        btn_box = QWidget()
+        btn_layout = QHBoxLayout(btn_box)
+        btn_layout.setContentsMargins(0, 0, 0, 0)
+        btn_layout.setSpacing(2)
+
+        audio_btn = QPushButton()
+        audio_btn.setObjectName("TabAudioBtn")
+        audio_btn.setFixedSize(18, 18)
+        audio_btn.setIconSize(QSize(12, 12))
+        audio_btn.setToolTip("Mute / Unmute tab (Ctrl+M)")
+        audio_btn.hide()
+        audio_btn.clicked.connect(lambda _c=False, v=view: self._toggle_mute_view(v))
+        btn_layout.addWidget(audio_btn)
+
+        close_btn = QPushButton()
+        close_btn.setObjectName("TabCloseBtn")
+        close_btn.setFixedSize(18, 18)
+        close_btn.setIconSize(QSize(11, 11))
+        close_btn.setToolTip("Close tab (Ctrl+W)")
+        close_btn.clicked.connect(lambda _c=False, v=view: self.close_tab(self.tabs.indexOf(v)))
+        btn_layout.addWidget(close_btn)
+
+        view._tab_audio_btn = audio_btn
+        view._tab_close_btn = close_btn
+        self._apply_tab_button_icons(view)
+        self.tabs.tabBar().setTabButton(index, QTabBar.ButtonPosition.RightSide, btn_box)
+
+        page = view.page()
+        if hasattr(page, "recentlyAudibleChanged"):
+            page.recentlyAudibleChanged.connect(
+                lambda audible, v=view: self._on_tab_audible_changed(v, audible)
+            )
 
         if url is None or not url.toString():
             self._show_start_page(view)
@@ -1014,6 +1202,18 @@ class BrowserWindow(QMainWindow):
         self.find_close_btn.setIcon(make_svg_icon("close", color, 16))
         self.sb_close_btn.setIcon(make_svg_icon("close", color, 16))
         self.new_tab_btn.setIcon(make_svg_icon("plus", color, 16))
+        self.reader_action.setIcon(make_svg_icon("reader", color))
+        self.split_action.setIcon(make_svg_icon("split", color))
+        self.screenshot_action.setIcon(make_svg_icon("camera", color))
+        self.split_back_btn.setIcon(make_svg_icon("back", color, 15))
+        self.split_fwd_btn.setIcon(make_svg_icon("forward", color, 15))
+        self.split_reload_btn.setIcon(make_svg_icon("reload", color, 15))
+        self.split_close_btn.setIcon(make_svg_icon("close", color, 15))
+
+        for i in range(self.tabs.count()):
+            v = self.tabs.widget(i)
+            if v is not None:
+                self._apply_tab_button_icons(v)
 
         self._update_bookmark_star()
 
@@ -1112,6 +1312,11 @@ class BrowserWindow(QMainWindow):
                 self._devtools_target.page().setDevToolsPage(None)
             self._devtools_view.deleteLater()
             self._devtools_view = None
+        if hasattr(self, "split_view") and self.split_view is not None:
+            sp_page = self.split_view.page()
+            if sp_page is not None:
+                sp_page.deleteLater()
+            self.split_view.deleteLater()
         while self.tabs.count():
             view = self.tabs.widget(0)
             self.tabs.removeTab(0)

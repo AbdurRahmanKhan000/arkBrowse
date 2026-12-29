@@ -170,6 +170,28 @@ _ICON_PATHS: dict[str, str] = {
         '<line x1="12" y1="5" x2="12" y2="19" stroke="{c}" stroke-width="2.2" stroke-linecap="round"/>'
         '<line x1="5" y1="12" x2="19" y2="12" stroke="{c}" stroke-width="2.2" stroke-linecap="round"/>'
     ),
+    "reader": (
+        '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
+        '<path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
+    ),
+    "split": (
+        '<rect x="3" y="3" width="18" height="18" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
+        '<line x1="12" y1="3" x2="12" y2="21" stroke="{c}" stroke-width="2"/>'
+    ),
+    "camera": (
+        '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" '
+        'stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
+        '<circle cx="12" cy="13" r="4" stroke="{c}" stroke-width="2" fill="none"/>'
+    ),
+    "volume_on": (
+        '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
+        '<path d="M15.54 8.46a5 5 0 0 1 0 7.07" stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
+    ),
+    "volume_off": (
+        '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
+        '<line x1="23" y1="9" x2="17" y2="15" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
+        '<line x1="17" y1="9" x2="23" y2="15" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
+    ),
 }
 
 
@@ -491,6 +513,47 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
     QPushButton#NewTabButton:hover {{
         background-color: {hover_bg};
         border-color: {palette['border']};
+    }}
+    QPushButton#TabCloseBtn, QPushButton#TabAudioBtn {{
+        background-color: transparent;
+        border: none;
+        border-radius: 5px;
+        padding: 2px;
+        margin: 0px;
+    }}
+    QPushButton#TabCloseBtn:hover {{
+        background-color: {palette['danger']};
+    }}
+    QPushButton#TabAudioBtn:hover {{
+        background-color: {hover_bg};
+    }}
+
+    /* ---- Split View Secondary Header ---- */
+    QFrame#SplitHeader {{
+        background-color: {palette['panel']};
+        border-bottom: 1px solid {palette['border']};
+        border-left: 1px solid {palette['border']};
+    }}
+    QLineEdit#SplitOmnibox {{
+        background-color: {palette['elevated']};
+        border: 1px solid {palette['border']};
+        border-radius: 7px;
+        padding: 4px 10px;
+        font-size: 9.5pt;
+    }}
+    QLineEdit#SplitOmnibox:focus {{
+        border-color: {accent};
+    }}
+
+    /* ---- Toast Notification ---- */
+    QLabel#ToastLabel {{
+        background-color: {palette['elevated']};
+        color: {palette['text']};
+        border: 1px solid {accent};
+        border-radius: 10px;
+        padding: 8px 16px;
+        font-size: 9.5pt;
+        font-weight: 600;
     }}
 
     /* ---- Forms (settings dialog) ---- */
