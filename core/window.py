@@ -45,6 +45,7 @@ from .config import (
     THEME_PALETTES,
     resource_path,
 )
+from .blocking import CATEGORY_LABELS, BlockStatsStore, site_key
 from .dialogs import SettingsDialog
 from .network import (
     AdBlockInterceptor,
@@ -176,7 +177,8 @@ class BrowserWindow(QMainWindow):
         if incognito:
             self.profile = profile or QWebEngineProfile(self)
             self.interceptor = AdBlockInterceptor(
-                self.settings_manager, self.session_policy, self.profile
+                self.settings_manager, self.session_policy, self.profile,
+                incognito=True,
             )
             self.profile.setUrlRequestInterceptor(self.interceptor)
         else:
@@ -266,7 +268,7 @@ class BrowserWindow(QMainWindow):
 
         # Periodic live stats refresh for shield badge & privacy panel
         self._stats_timer = QTimer(self)
-        self._stats_timer.setInterval(1200)
+        self._stats_timer.setInterval(700)
         self._stats_timer.timeout.connect(self._refresh_stats_ui)
         self._stats_timer.start()
 
@@ -510,20 +512,94 @@ class BrowserWindow(QMainWindow):
                     else "No downloads in this session."
                 )
         else:
-            self.side_footer_btn.setText("Clear Session Cache")
-            self.side_footer_btn.show()
-            self.side_list.addItem(f"Trackers Blocked: {self.session_policy.blocked_count}")
-            self.side_list.addItem(f"HTTPS Upgrades: {self.session_policy.https_upgraded_count}")
-            self.side_list.addItem(
-                f"AdBlock: {'Enabled' if self.settings_manager.get('adblock_enabled') else 'Paused'}"
+            self._populate_privacy_panel()
+
+    # -- Phase 2 privacy shield panel --------------------------------------
+    def _current_site_host(self) -> str:
+        view = self.active_view()
+        if view is None:
+            return ""
+        url = view.url()
+        return url.host() if url.scheme() in ("http", "https") else ""
+
+    def _current_page_stats(self):
+        view = self.active_view()
+        if view is None:
+            return self.session_policy.block_stats.for_page("site:unknown")
+        url = view.url()
+        key = BlockStatsStore.page_key(url.toString(), url.host())
+        return self.session_policy.block_stats.for_page(key)
+
+    def blocking_paused_for_current_site(self) -> bool:
+        host = self._current_site_host()
+        if not host:
+            return False
+        if self.incognito:
+            return self.session_policy.is_session_blocking_paused(host)
+        return self.settings_manager.is_blocking_paused(host)
+
+    def toggle_blocking_for_current_site(self) -> None:
+        host = self._current_site_host()
+        if not host:
+            self.show_toast("Open a website first, then pause blocking for it")
+            return
+        site = site_key(host)
+        paused = not self.blocking_paused_for_current_site()
+        if self.incognito:
+            # Session-only: never written to settings from incognito.
+            self.session_policy.set_session_blocking_paused(host, paused)
+            self.show_toast(
+                f"Blocking paused on {site} for this incognito session"
+                if paused else f"Blocking resumed on {site}"
             )
-            self.side_list.addItem(
-                f"Force HTTPS: {'Enabled' if self.settings_manager.get('force_https_enabled') else 'Off'}"
+        else:
+            if not self.settings_manager.set_blocking_paused(host, paused):
+                self.show_toast(self.settings_manager.last_error or "Could not save settings")
+                return
+            self.show_toast(
+                f"Blocking paused on {site} (remembered)"
+                if paused else f"Blocking resumed on {site}"
             )
-            if self.session_policy.recent_blocked:
-                self.side_list.addItem("--- Recently Blocked Hosts ---")
-                for h in list(self.session_policy.recent_blocked)[:15]:
-                    self.side_list.addItem(h)
+        view = self.active_view()
+        if view is not None:
+            view.reload()
+        self._refresh_stats_ui()
+        if self._sidebar_open and self._sidebar_tab == "privacy":
+            self._populate_sidebar()
+
+    def _populate_privacy_panel(self) -> None:
+        stats = self._current_page_stats()
+        host = self._current_site_host()
+        site = site_key(host) if host else ""
+        paused = self.blocking_paused_for_current_site()
+        enabled = bool(self.settings_manager.get("adblock_enabled"))
+        mode = self.settings_manager.get("blocking_mode") or "standard"
+        self.side_footer_btn.setText(
+            f"Resume blocking on {site}" if paused else f"Pause blocking on {site}"
+            if site else "Pause blocking on this site"
+        )
+        self.side_footer_btn.show()
+        self.side_list.addItem(f"This page: {stats.total} blocked requests")
+        for category, label in CATEGORY_LABELS.items():
+            count = stats.by_category.get(category, 0)
+            if count:
+                self.side_list.addItem(f"  {label}: {count}")
+        self.side_list.addItem(
+            f"Session total: {self.session_policy.blocked_count} blocked requests"
+        )
+        self.side_list.addItem(f"HTTPS Upgrades: {self.session_policy.https_upgraded_count}")
+        self.side_list.addItem(
+            "Blocking: " + ("Off" if not enabled else f"{mode.capitalize()} mode")
+            + (f" — paused on {site}" if paused else "")
+        )
+        if stats.domains:
+            self.side_list.addItem("--- Blocked on this page ---")
+            for domain, count, category in stats.sorted_domains()[:30]:
+                self.side_list.addItem(f"{domain} ×{count} ({CATEGORY_LABELS[category]})")
+        elif site:
+            self.side_list.addItem("Nothing blocked on this page yet.")
+        else:
+            self.side_list.addItem("Open a website to see what arkBrowse blocks there.")
 
     def refresh_downloads_panel(self) -> None:
         if self._sidebar_open and self._sidebar_tab == "downloads":
@@ -557,8 +633,7 @@ class BrowserWindow(QMainWindow):
             os.makedirs(dl_dir, exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(dl_dir))
         else:
-            self.profile.clearHttpCache()
-            self._populate_sidebar()
+            self.toggle_blocking_for_current_site()
 
     # -- Split-Screen Study View, Tab Audio & Toast --------------------------
 
@@ -772,7 +847,7 @@ class BrowserWindow(QMainWindow):
 
         self.shield_btn = QPushButton(" 0")
         self.shield_btn.setObjectName("ShieldButton")
-        self.shield_btn.setToolTip("Privacy Shield — View blocked trackers & HTTPS upgrades")
+        self.shield_btn.setToolTip("Privacy Shield — blocked requests on this page; click for details")
         self.shield_btn.clicked.connect(lambda: self.toggle_sidebar(tab="privacy"))
         toolbar.addWidget(self.shield_btn)
 
@@ -900,6 +975,11 @@ class BrowserWindow(QMainWindow):
                 f"Toggle AdBlock ({'On' if self.settings_manager.get('adblock_enabled') else 'Off'})",
                 "",
                 self._toggle_adblock,
+            ),
+            (
+                "Pause / Resume Blocking on This Site",
+                "",
+                self.toggle_blocking_for_current_site,
             ),
         ]
         for theme_name in THEME_PALETTES:
@@ -1130,6 +1210,7 @@ class BrowserWindow(QMainWindow):
         if view is self.current_view() and self._active_pane == "main":
             self._sync_omnibox_and_security(qurl)
             self._update_bookmark_star()
+            self._refresh_stats_ui()
 
     def _on_load_started(self, view: BrowserView) -> None:
         view.setProperty("ark_loading", True)
@@ -1226,7 +1307,28 @@ class BrowserWindow(QMainWindow):
             self.zoom_badge_action.setVisible(True)
 
     def _refresh_stats_ui(self) -> None:
-        self.shield_btn.setText(f" {self.session_policy.blocked_count}")
+        if not hasattr(self, "shield_btn"):
+            return
+        page_total = self._current_page_stats().total
+        self.shield_btn.setText(f" {page_total}")
+        self.shield_btn.setToolTip(
+            f"Privacy Shield — {page_total} blocked on this page, "
+            f"{self.session_policy.blocked_count} this session. "
+            "Click for details and per-site pause."
+        )
+        # Live start-page pills (ints only into JS, no injection surface).
+        blocked = int(self.session_policy.blocked_count)
+        https = int(self.session_policy.https_upgraded_count)
+        script = (
+            "var b=document.getElementById('ark-pill-blocked');"
+            f"if(b)b.textContent='{blocked} blocked requests';"
+            "var h=document.getElementById('ark-pill-https');"
+            f"if(h)h.textContent='{https} HTTPS upgrades';"
+        )
+        for i in range(self.tabs.count()):
+            view = self.tabs.widget(i)
+            if view is not None and getattr(view, "_ark_start_page", False):
+                view.page().runJavaScript(script)
         if self._sidebar_open and self._sidebar_tab == "privacy":
             self._populate_sidebar()
 

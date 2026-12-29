@@ -30,7 +30,9 @@ AutoCloseWindow True
 !ifndef OUT_FILE
   !define OUT_FILE "arkBrowse.exe"
 !endif
-!define APP_VERSION "phase1-352c92f"
+!ifndef APP_VERSION
+  !define APP_VERSION "phase2"
+!endif
 !define MARKER ".arkbrowse-version"
 
 Name "arkBrowse"
@@ -40,8 +42,8 @@ OutFile "${OUT_FILE}"
 !endif
 Icon "${ICON_FILE}"
 InstallDir "$LOCALAPPDATA\arkBrowse-portable"
-VIProductVersion "0.1.0.0"
-VIAddVersionKey "FileVersion" "0.1.0.0"
+VIProductVersion "0.2.0.0"
+VIAddVersionKey "FileVersion" "0.2.0.0"
 VIAddVersionKey "ProductName" "arkBrowse"
 VIAddVersionKey "FileDescription" "arkBrowse - privacy-first desktop browser (single-file)"
 VIAddVersionKey "CompanyName" "ARK Ecosystem"

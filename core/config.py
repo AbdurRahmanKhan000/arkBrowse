@@ -35,6 +35,11 @@ DEFAULT_SETTINGS = {
     "homepage_url": NEW_TAB_URL,
     "default_search_engine": "Google",
     "adblock_enabled": True,
+    # Phase 2: "standard" (ads+trackers) or "strict" (+social/strict).
+    "blocking_mode": "standard",
+    # Sites (registrable domains) where the user paused blocking.
+    # Normal windows only; incognito pauses are session-only.
+    "blocking_allowlist": [],
     "force_https_enabled": True,
     "javascript_enabled": True,
     "autoplay_requires_user_gesture": True,

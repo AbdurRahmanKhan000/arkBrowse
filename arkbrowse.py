@@ -28,11 +28,12 @@ from core.config import (
     settings_file_path,
 )
 from core.dialogs import SettingsDialog
+from core.blocking import BlockingEngine, registrable_domain
 from core.network import (
-    FALLBACK_BLOCKED_DOMAINS,
     AdBlockInterceptor,
     BrowserSessionPolicy,
     load_blocked_domains,
+    load_blocking_engine,
     parse_filter_list,
 )
 from core.settings import SettingsManager

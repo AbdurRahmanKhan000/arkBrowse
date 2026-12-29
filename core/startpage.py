@@ -308,8 +308,8 @@ def build_start_page_html(
     <div class="tagline">A Modern Gateway to a Safer Web</div>
     <div class="status-pills">
       <span class="pill"><span class="dot"></span>Memory-Only Privacy</span>
-      <span class="pill"><span class="dot"></span>{blocked_count} Trackers Blocked</span>
-      <span class="pill"><span class="dot"></span>{https_count} HTTPS Upgrades</span>
+      <span class="pill"><span class="dot"></span><span id="ark-pill-blocked">{blocked_count} blocked requests</span></span>
+      <span class="pill"><span class="dot"></span><span id="ark-pill-https">{https_count} HTTPS upgrades</span></span>
     </div>
     {incognito_note}
     <div class="shortcuts-hint">

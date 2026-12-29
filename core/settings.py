@@ -14,6 +14,7 @@ from .config import (
     THEME_PALETTES,
     settings_file_path,
 )
+from .blocking import MODES, normalise_host, site_key
 from .urltools import validate_stored_url
 
 
@@ -112,6 +113,29 @@ class SettingsManager:
         self.save()
         return True
 
+    # -- Phase 2 blocking allow-list (normal windows; persisted) ----------
+    def blocking_allowlist(self) -> list[str]:
+        value = self.get("blocking_allowlist")
+        return list(value) if isinstance(value, list) else []
+
+    def is_blocking_paused(self, host: str) -> bool:
+        return site_key(host) in self.blocking_allowlist()
+
+    def set_blocking_paused(self, host: str, paused: bool) -> bool:
+        """Pause/resume blocking for a site. Returns True if saved."""
+        key = site_key(host)
+        if not key:
+            return False
+        sites = self.blocking_allowlist()
+        if paused and key not in sites:
+            sites.append(key)
+        elif not paused and key in sites:
+            sites.remove(key)
+        else:
+            return True
+        self.set("blocking_allowlist", sorted(sites))
+        return self.save()
+
     def remove_bookmark(self, url: str) -> bool:
         norm = url.rstrip("/")
         bms = [b for b in self.get_bookmarks() if b.get("url", "").rstrip("/") != norm]
@@ -127,6 +151,20 @@ class SettingsManager:
             "autoplay_requires_user_gesture",
         }:
             return isinstance(value, bool)
+        if key == "blocking_mode":
+            return isinstance(value, str) and value in MODES
+        if key == "blocking_allowlist":
+            return (
+                isinstance(value, list)
+                and len(value) <= 500
+                and all(
+                    isinstance(item, str)
+                    and item == normalise_host(item)
+                    and item == site_key(item)
+                    and "." in item
+                    for item in value
+                )
+            )
         if key == "theme_name":
             return isinstance(value, str) and value in THEME_PALETTES
         if key == "default_search_engine":

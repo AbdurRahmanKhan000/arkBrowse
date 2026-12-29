@@ -8,9 +8,12 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMessageBox,
+    QPushButton,
     QVBoxLayout,
 )
 
@@ -84,6 +87,37 @@ class SettingsDialog(QDialog):
         self.adblock_check.setChecked(bool(settings_manager.get("adblock_enabled")))
         layout.addWidget(self.adblock_check)
 
+        mode_form = QFormLayout()
+        mode_form.setSpacing(10)
+        self.blocking_mode_combo = QComboBox()
+        self.blocking_mode_combo.addItem("Standard — ads and trackers", "standard")
+        self.blocking_mode_combo.addItem(
+            "Strict — also social widgets, chat and consent tools", "strict"
+        )
+        current_mode = settings_manager.get("blocking_mode") or "standard"
+        self.blocking_mode_combo.setCurrentIndex(1 if current_mode == "strict" else 0)
+        mode_form.addRow("Blocking mode:", self.blocking_mode_combo)
+        layout.addLayout(mode_form)
+
+        allowlist_label = QLabel(
+            "Sites where blocking is paused (remembered). "
+            "Pause a site from the Privacy Shield panel."
+        )
+        allowlist_label.setWordWrap(True)
+        allowlist_label.setObjectName("HintLabel")
+        layout.addWidget(allowlist_label)
+        self.allowlist_widget = QListWidget()
+        self.allowlist_widget.setMaximumHeight(96)
+        for site in settings_manager.blocking_allowlist():
+            self.allowlist_widget.addItem(site)
+        layout.addWidget(self.allowlist_widget)
+        allowlist_row = QHBoxLayout()
+        self.allowlist_remove_btn = QPushButton("Remove selected site")
+        self.allowlist_remove_btn.clicked.connect(self._remove_allowlisted_site)
+        allowlist_row.addWidget(self.allowlist_remove_btn)
+        allowlist_row.addStretch(1)
+        layout.addLayout(allowlist_row)
+
         self.https_check = QCheckBox("Force-upgrade http:// links to https://")
         self.https_check.setChecked(bool(settings_manager.get("force_https_enabled")))
         layout.addWidget(self.https_check)
@@ -121,6 +155,11 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def _remove_allowlisted_site(self) -> None:
+        row = self.allowlist_widget.currentRow()
+        if row >= 0:
+            self.allowlist_widget.takeItem(row)
+
     def _save(self) -> None:
         if self.startpage_check.isChecked():
             homepage = NEW_TAB_URL
@@ -144,6 +183,16 @@ class SettingsDialog(QDialog):
         self.settings_manager.set("homepage_url", homepage)
         self.settings_manager.set("default_search_engine", self.search_combo.currentText())
         self.settings_manager.set("adblock_enabled", self.adblock_check.isChecked())
+        self.settings_manager.set(
+            "blocking_mode", self.blocking_mode_combo.currentData()
+        )
+        self.settings_manager.set(
+            "blocking_allowlist",
+            sorted(
+                self.allowlist_widget.item(i).text()
+                for i in range(self.allowlist_widget.count())
+            ),
+        )
         self.settings_manager.set("force_https_enabled", self.https_check.isChecked())
         self.settings_manager.set("javascript_enabled", self.javascript_check.isChecked())
         self.settings_manager.set(

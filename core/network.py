@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import deque
 from PyQt6.QtCore import QUrl
 from PyQt6.QtWebEngineCore import (
@@ -10,85 +9,37 @@ from PyQt6.QtWebEngineCore import (
     QWebEngineUrlRequestInterceptor,
 )
 
+from .blocking import (
+    FALLBACK_RULES,
+    BlockStatsStore,
+    BlockingEngine,
+    site_key,
+)
+from .blocking import parse_filter_list as _parse_categorised_filter_list
 from .config import resource_path
 from .settings import SettingsManager
 from .urltools import is_local_or_lan_host, origin_key
 
-FALLBACK_BLOCKED_DOMAINS = [
-    "doubleclick.net",
-    "googlesyndication.com",
-    "googleadservices.com",
-    "google-analytics.com",
-    "googletagmanager.com",
-    "googletagservices.com",
-    "adservice.google.com",
-    "adnxs.com",
-    "adsystem.com",
-    "amazon-adsystem.com",
-    "connect.facebook.net",
-    "facebook.net",
-    "scorecardresearch.com",
-    "quantserve.com",
-    "outbrain.com",
-    "taboola.com",
-    "criteo.com",
-    "criteo.net",
-    "moatads.com",
-    "adform.net",
-    "pubmatic.com",
-    "rubiconproject.com",
-    "openx.net",
-    "casalemedia.com",
-    "yieldmo.com",
-    "media.net",
-    "advertising.com",
-    "adroll.com",
-    "bluekai.com",
-    "mathtag.com",
-    "serving-sys.com",
-    "2mdn.net",
-    "adsafeprotected.com",
-    "hotjar.com",
-    "mixpanel.com",
-    "segment.io",
-]
+_ENGINE_CACHE: BlockingEngine | None = None
 
 
-def parse_filter_list(path: str) -> set[str]:
-    """Read host rules from an Adblock/hosts-style filter file."""
-    domains: set[str] = set()
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            for raw_line in f:
-                line = raw_line.strip()
-                if not line or line.startswith(("#", "!")) or line.startswith("@@"):
-                    continue
-                if line.startswith("||"):
-                    line = line[2:].split("^", 1)[0].split("$", 1)[0]
-                elif line.startswith(("0.0.0.0 ", "127.0.0.1 ")):
-                    line = line.split(None, 1)[1].split("#", 1)[0].strip()
-                if "/" in line or "*" in line or ":" in line:
-                    continue
-                line = line.rstrip(".").lower()
-                if re.fullmatch(
-                    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
-                    line,
-                ):
-                    domains.add(line)
-    except (OSError, UnicodeDecodeError):
-        return set()
-    return domains
-
-
-_FILTER_DOMAINS_CACHE: set[str] | None = None
+def load_blocking_engine() -> BlockingEngine:
+    """Bundled categorised rules, parsed once. Never fetched at runtime."""
+    global _ENGINE_CACHE
+    if _ENGINE_CACHE is None:
+        rules = _parse_categorised_filter_list(resource_path("filters.txt"))
+        _ENGINE_CACHE = BlockingEngine(rules or dict(FALLBACK_RULES))
+    return _ENGINE_CACHE
 
 
 def load_blocked_domains() -> set[str]:
-    global _FILTER_DOMAINS_CACHE
-    if _FILTER_DOMAINS_CACHE is None:
-        loaded = parse_filter_list(resource_path("filters.txt"))
-        _FILTER_DOMAINS_CACHE = loaded or set(FALLBACK_BLOCKED_DOMAINS)
-    return _FILTER_DOMAINS_CACHE
+    """Backwards-compatible domain set (all categories)."""
+    return set(load_blocking_engine().rules)
+
+
+def parse_filter_list(path: str) -> set[str]:
+    """Backwards-compatible: domains only, categories discarded."""
+    return set(_parse_categorised_filter_list(path))
 
 
 class BrowserSessionPolicy:
@@ -96,9 +47,12 @@ class BrowserSessionPolicy:
 
     def __init__(self):
         self.http_exceptions: set[str] = set()
-        self.blocked_count: int = 0
         self.https_upgraded_count: int = 0
         self.recent_blocked: deque[str] = deque(maxlen=40)
+        # Phase 2: per-page blocked evidence + session totals (memory only).
+        self.block_stats = BlockStatsStore()
+        # Incognito per-site pauses live here: session-only, never saved.
+        self.session_blocking_allowlist: set[str] = set()
         # (origin, feature-name) -> granted; memory only, never persisted.
         # Normal windows share one policy; each incognito window gets its
         # own, so incognito permission decisions never leak either way.
@@ -125,38 +79,66 @@ class BrowserSessionPolicy:
     def allow_http(self, url: QUrl) -> None:
         self.http_exceptions.add(self._key(url))
 
-    def record_blocked(self, host: str) -> None:
-        self.blocked_count += 1
+    @property
+    def blocked_count(self) -> int:
+        """Session total blocked requests (all categories)."""
+        return self.block_stats.session_total
+
+    def record_blocked(
+        self, host: str, category: str = "trackers", page_key: str = "site:unknown"
+    ) -> None:
+        self.block_stats.record(page_key, host, category)
         if host:
             self.recent_blocked.appendleft(host)
+
+    def set_session_blocking_paused(self, host: str, paused: bool) -> None:
+        key = site_key(host)
+        if not key:
+            return
+        if paused:
+            self.session_blocking_allowlist.add(key)
+        else:
+            self.session_blocking_allowlist.discard(key)
+
+    def is_session_blocking_paused(self, host: str) -> bool:
+        return site_key(host) in self.session_blocking_allowlist
 
     def record_https_upgrade(self) -> None:
         self.https_upgraded_count += 1
 
 
 class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
-    """Blocks requests to known ad/tracker domains and upgrades http:// to https://."""
+    """Phase 2 blocking + HTTPS upgrade.
+
+    Blocking: third-party only, categorised, mode-aware, per-site
+    pausable. Main-frame navigation and first-party resources are
+    never blocked. Incognito interceptors consult only the session
+    allow-list; the persisted allow-list is never read or written
+    from incognito.
+    """
 
     def __init__(
         self,
         settings_manager: SettingsManager,
         session_policy: BrowserSessionPolicy | None = None,
         parent=None,
+        incognito: bool = False,
+        engine: BlockingEngine | None = None,
     ):
         super().__init__(parent)
         self.settings_manager = settings_manager
         self.session_policy = session_policy or BrowserSessionPolicy()
-        self._blocked_set = load_blocked_domains()
+        self.incognito = incognito
+        self.engine = engine or load_blocking_engine()
+        self._blocked_set = set(self.engine.rules)
 
     def _is_blocked_host(self, host: str) -> bool:
-        host = host.lower().rstrip(".")
-        while host:
-            if host in self._blocked_set:
-                return True
-            if "." not in host:
-                break
-            host = host.split(".", 1)[1]
-        return False
+        return self.engine.match_category(host) is not None
+
+    def _allowlisted_sites(self) -> frozenset[str]:
+        if self.incognito:
+            return frozenset(self.session_policy.session_blocking_allowlist)
+        return frozenset(self.settings_manager.blocking_allowlist())
 
     @staticmethod
     def _is_local_host(host: str) -> bool:
@@ -181,10 +163,29 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
             url = info.requestUrl()
             host = url.host()
 
-            if self.settings_manager.get("adblock_enabled") and host and self._is_blocked_host(host):
-                self.session_policy.record_blocked(host)
-                info.block(True)
-                return
+            if host and url.scheme() in ("http", "https"):
+                first_party = QUrl()
+                try:
+                    first_party = info.firstPartyUrl()
+                except Exception:
+                    first_party = QUrl()
+                page_host = first_party.host() if first_party.isValid() else ""
+                category = self.engine.decide(
+                    host,
+                    page_host,
+                    is_main_frame=self._is_main_frame(info),
+                    enabled=bool(self.settings_manager.get("adblock_enabled")),
+                    mode=self.settings_manager.get("blocking_mode") or "standard",
+                    allowlisted_sites=self._allowlisted_sites(),
+                )
+                if category is not None:
+                    page_key = BlockStatsStore.page_key(
+                        first_party.toString() if first_party.isValid() else "",
+                        page_host,
+                    )
+                    self.session_policy.record_blocked(host, category, page_key)
+                    info.block(True)
+                    return
 
             # HTTPS upgrade: main-frame GET only. Redirecting a POST would
             # silently drop its body, and upgrading a custom port
