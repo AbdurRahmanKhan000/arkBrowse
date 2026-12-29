@@ -12,7 +12,7 @@ from .config import (
     SEARCH_ENGINES,
     resource_path,
 )
-from .urltools import classify_omnibox_text, looks_like_url_text
+from .urltools import classify_omnibox_text, looks_like_url_text, validate_stored_url
 
 def looks_like_url(text: str, *, from_search_bridge: bool = False) -> bool:
     """Check if omnibox text looks like a URL or domain rather than a search."""
@@ -53,6 +53,7 @@ def parse_search_pseudo_url(url: QUrl, search_engine: str) -> QUrl | None:
 
 
 _LOGO_BASE64_CACHE: str | None = None
+_BRAND_ICON_CACHE: str | None = None
 
 
 def _logo_base64() -> str:
@@ -68,6 +69,51 @@ def _logo_base64() -> str:
     return _LOGO_BASE64_CACHE
 
 
+def _brand_icon_base64() -> str:
+    """Red shield logo for the start page. Uses the pre-sized
+    icon_256.png asset (no runtime image resizing on first tab)."""
+    global _BRAND_ICON_CACHE
+    if _BRAND_ICON_CACHE is None:
+        _BRAND_ICON_CACHE = ""
+        for name in ("icon_256.png", "icon_512.png", "logo.png"):
+            try:
+                with open(resource_path(name), "rb") as f:
+                    _BRAND_ICON_CACHE = base64.b64encode(f.read()).decode("ascii")
+                break
+            except OSError:
+                continue
+    return _BRAND_ICON_CACHE
+
+
+def _bookmarks_html(bookmarks, incognito: bool) -> str:
+    """Favourite tiles on the new-tab page. Hidden in incognito so a
+    private window never displays the normal profile's bookmarks."""
+    if incognito or not bookmarks:
+        return ""
+    tiles = []
+    for bm in bookmarks[:8]:
+        if not isinstance(bm, dict):
+            continue
+        url = str(bm.get("url", ""))
+        title = str(bm.get("title", "") or url)
+        if not validate_stored_url(url):
+            continue
+        host = QUrl(url).host()
+        monogram = html_lib.escape((title.strip()[:1] or host[:1] or "?").upper())
+        tiles.append(
+            f'<a class="tile" href="{html_lib.escape(url, quote=True)}" '
+            f'title="{html_lib.escape(url, quote=True)}">'
+            f'<span class="tile-mark">{monogram}</span>'
+            f'<span class="tile-title">{html_lib.escape(title[:24])}</span></a>'
+        )
+    if not tiles:
+        return ""
+    return (
+        '<div class="favourites-label">Favourites</div>'
+        '<div class="favourites">' + "".join(tiles) + "</div>"
+    )
+
+
 def build_start_page_html(
     palette: dict,
     search_engine: str,
@@ -76,44 +122,26 @@ def build_start_page_html(
     blocked_count: int = 0,
     https_count: int = 0,
 ) -> str:
-    """Build the clean, developer-first HTML5/CSS3/JS New Tab start page."""
+    """Apple-like start page: centred red shield, quiet typography,
+    soft search pill, live privacy pills, favourite tiles."""
     accent = INCOGNITO_ACCENT if incognito else palette["accent"]
-    accent_hover = accent if incognito else palette["accent_hover"]
-
-    # Crisp, theme-adaptive geometric SVG brand mark (shield + code chevrons)
-    brand_html = f"""
-    <div class="brand">
-      <svg class="brand-icon" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <linearGradient id="arkGrad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="{accent}"/>
-            <stop offset="100%" stop-color="{accent_hover}"/>
-          </linearGradient>
-        </defs>
-        <path d="M32 5L54 13.5V30.5C54 44.5 44.5 54.5 32 59C19.5 54.5 10 44.5 10 30.5V13.5L32 5Z"
-              fill="{palette['panel']}" stroke="url(#arkGrad)" stroke-width="2.6" stroke-linejoin="round"/>
-        <path d="M24 26L18 32L24 38" stroke="url(#arkGrad)" stroke-width="2.6"
-              stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M40 26L46 32L40 38" stroke="url(#arkGrad)" stroke-width="2.6"
-              stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="32" cy="30" r="3.4" fill="url(#arkGrad)"/>
-        <path d="M32 33.4V39" stroke="url(#arkGrad)" stroke-width="2.6" stroke-linecap="round"/>
-      </svg>
-      <div class="brand-wordmark">
-        <span class="wm-ark">ark</span><span class="wm-browse">Browse</span>
-      </div>
-    </div>
-    """
-
-    incognito_note = ""
-    if incognito:
-        incognito_note = (
-            '<div class="incognito-note">'
-            "Incognito Mode \u2014 Ephemeral session with isolated memory"
-            "</div>"
-        )
-
+    icon_b64 = _brand_icon_base64()
+    icon_html = (
+        f'<img class="brand-icon" src="data:image/png;base64,{icon_b64}" alt="arkBrowse">'
+        if icon_b64 else ""
+    )
+    incognito_note = (
+        '<div class="incognito-note">Private window &mdash; history, cookies '
+        "and site data are kept in memory only</div>"
+        if incognito else ""
+    )
     safe_engine = html_lib.escape(search_engine)
+    engine_origin = ""
+    engine_url = SEARCH_ENGINES.get(search_engine, "")
+    parsed = QUrl(engine_url)
+    if parsed.scheme() in ("http", "https") and parsed.host():
+        engine_origin = f"{parsed.scheme()}://{parsed.host()}"
+    favourites = _bookmarks_html(bookmarks, incognito)
 
     return f"""<!DOCTYPE html>
 <html lang="en" dir="ltr">
@@ -123,207 +151,175 @@ def build_start_page_html(
 <style>
   * {{ box-sizing: border-box; }}
   html, body {{
-    margin: 0;
-    height: 100%;
+    margin: 0; height: 100%;
     background: {palette['bg']};
     color: {palette['text']};
     font-family: "Segoe UI", "Inter", "Helvetica Neue", Arial, sans-serif;
     overflow: hidden;
+    -webkit-font-smoothing: antialiased;
   }}
   body::before {{
-    content: "";
-    position: fixed;
-    inset: -30%;
-    background: radial-gradient(circle at 50% 38%, {accent}16 0%, transparent 50%);
+    content: ""; position: fixed; inset: 0;
+    background: radial-gradient(560px 380px at 50% 30%, {accent}14 0%, transparent 70%);
     pointer-events: none;
-    z-index: 0;
   }}
   .wrap {{
-    position: relative;
-    z-index: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    height: 100%;
-    padding: 24px;
-    animation: fadeUp 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    position: relative; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; height: 100%;
+    padding: 32px 24px 56px;
+    animation: fadeUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }}
   @keyframes fadeUp {{
-    from {{ opacity: 0; transform: translateY(10px); }}
+    from {{ opacity: 0; transform: translateY(8px); }}
     to {{ opacity: 1; transform: translateY(0); }}
   }}
-  .brand {{
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    margin-bottom: 28px;
-    user-select: none;
-  }}
+  .brand {{ text-align: center; user-select: none; margin-bottom: 30px; }}
   .brand-icon {{
-    width: 60px;
-    height: 60px;
-    filter: drop-shadow(0 6px 20px {accent}33);
-    transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  }}
-  .brand:hover .brand-icon {{
-    transform: scale(1.06);
+    width: 92px; height: 92px; border-radius: 24px;
+    box-shadow: 0 18px 44px rgba(0,0,0,0.42), 0 0 0 1px {palette['border']};
   }}
   .brand-wordmark {{
-    font-size: 36px;
-    font-weight: 700;
-    letter-spacing: -0.6px;
+    margin-top: 18px; font-size: 40px; font-weight: 700;
+    letter-spacing: -1px; line-height: 1.05;
   }}
-  .wm-ark {{
-    color: {palette['text']};
+  .wm-browse {{ color: {accent}; }}
+  .tagline {{
+    color: {palette['text_dim']}; margin-top: 9px;
+    font-size: 14px; font-weight: 400; letter-spacing: 0.1px;
   }}
-  .wm-browse {{
-    color: {accent};
-  }}
-  form {{
-    width: 600px;
-    max-width: 92vw;
-    position: relative;
-  }}
-  .search-box {{
-    position: relative;
-    display: flex;
-    align-items: center;
-  }}
+  form {{ width: 620px; max-width: 92vw; }}
+  .search-box {{ position: relative; display: flex; align-items: center; }}
   input[type="text"] {{
-    width: 100%;
-    padding: 15px 48px 15px 22px;
-    font-size: 15.5px;
-    border-radius: 28px;
-    border: 1.5px solid {palette['border']};
-    outline: none;
-    background: {palette['panel']};
-    color: {palette['text']};
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
-    transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+    width: 100%; padding: 16px 52px 16px 24px; font-size: 16px;
+    border-radius: 999px; border: 1px solid {palette['border']};
+    outline: none; background: {palette['panel']}; color: {palette['text']};
+    box-shadow: 0 10px 34px rgba(0,0,0,0.24);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
   }}
-  input[type="text"]:hover {{
-    border-color: {palette['text_dim']};
-  }}
+  input[type="text"]::placeholder {{ color: {palette['text_dim']}; }}
+  input[type="text"]:hover {{ border-color: {palette['text_dim']}; }}
   input[type="text"]:focus {{
     border-color: {accent};
-    background: {palette['elevated']};
-    box-shadow: 0 0 0 3px {accent}28, 0 12px 32px rgba(0, 0, 0, 0.32);
+    box-shadow: 0 0 0 4px {accent}26, 0 14px 38px rgba(0,0,0,0.30);
   }}
   .search-btn {{
-    position: absolute;
-    right: 12px;
-    background: transparent;
-    border: none;
-    color: {palette['text_dim']};
-    cursor: pointer;
-    padding: 7px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: color 0.18s ease, background 0.18s ease;
+    position: absolute; right: 10px; width: 38px; height: 38px;
+    background: {accent}; border: none; color: #fff; cursor: pointer;
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    transition: transform 0.15s ease, opacity 0.15s ease;
   }}
-  .search-btn:hover {{
-    color: {accent};
-    background: {palette['elevated']};
-  }}
-  .tagline {{
-    color: {palette['text_dim']};
-    margin-top: 16px;
-    font-size: 13px;
-    letter-spacing: 0.35px;
-  }}
+  .search-btn:hover {{ opacity: 0.9; }}
+  .search-btn:active {{ transform: scale(0.94); }}
   .status-pills {{
-    display: flex;
-    gap: 10px;
-    margin-top: 16px;
-    flex-wrap: wrap;
-    justify-content: center;
+    display: flex; gap: 8px; margin-top: 22px;
+    flex-wrap: wrap; justify-content: center;
   }}
   .pill {{
-    font-size: 11.5px;
-    font-weight: 600;
-    color: {palette['text_dim']};
-    background: {palette['panel']};
-    border: 1px solid {palette['border']};
-    border-radius: 999px;
-    padding: 5px 13px;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
+    font-size: 12px; font-weight: 500; color: {palette['text_dim']};
+    background: {palette['panel']}; border: 1px solid {palette['border']};
+    border-radius: 999px; padding: 6px 14px;
+    display: inline-flex; align-items: center; gap: 7px;
   }}
-  .dot {{
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: {accent};
-  }}
+  .dot {{ width: 6px; height: 6px; border-radius: 50%; background: {accent}; }}
   .incognito-note {{
-    color: {accent};
-    margin-top: 14px;
-    font-size: 12px;
-    font-weight: 600;
+    color: {accent}; margin-top: 16px; font-size: 12.5px; font-weight: 600;
+  }}
+  .favourites-label {{
+    margin-top: 38px; font-size: 12px; font-weight: 600;
+    letter-spacing: 0.6px; text-transform: uppercase; color: {palette['text_dim']};
+  }}
+  .favourites {{
+    display: flex; gap: 14px; margin-top: 14px;
+    flex-wrap: wrap; justify-content: center; max-width: 760px;
+  }}
+  .tile {{
+    width: 92px; padding: 16px 6px 12px; text-align: center;
+    text-decoration: none; color: {palette['text']};
+    background: {palette['panel']}; border: 1px solid {palette['border']};
+    border-radius: 18px;
+    transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+  }}
+  .tile:hover {{
+    transform: translateY(-2px); border-color: {accent};
+    background: {palette['elevated']};
+  }}
+  .tile-mark {{
+    display: flex; align-items: center; justify-content: center;
+    width: 42px; height: 42px; margin: 0 auto 9px; border-radius: 12px;
+    background: {palette['elevated']}; color: {accent};
+    font-size: 18px; font-weight: 700;
+  }}
+  .tile-title {{
+    display: block; font-size: 12px; font-weight: 500;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }}
   .shortcuts-hint {{
-    margin-top: 22px;
-    font-size: 11.5px;
-    color: {palette['text_dim']};
-    opacity: 0.8;
+    margin-top: 34px; font-size: 11.5px; color: {palette['text_dim']};
   }}
   kbd {{
-    background: {palette['panel']};
-    border: 1px solid {palette['border']};
-    border-radius: 4px;
-    padding: 2px 6px;
-    font-family: Consolas, monospace;
-    font-size: 10.5px;
+    background: {palette['panel']}; border: 1px solid {palette['border']};
+    border-radius: 5px; padding: 2px 6px;
+    font-family: Consolas, monospace; font-size: 10.5px;
   }}
   .footer {{
-    position: absolute;
-    bottom: 16px;
-    color: {palette['text_dim']};
-    font-size: 11px;
-    letter-spacing: 0.5px;
-    opacity: 0.7;
-    user-select: none;
+    position: absolute; bottom: 18px; color: {palette['text_dim']};
+    font-size: 11.5px; letter-spacing: 0.3px; user-select: none;
   }}
 </style>
 </head>
 <body>
   <div class="wrap">
-    {brand_html}
+    <div class="brand">
+      {icon_html}
+      <div class="brand-wordmark"><span>ark</span><span class="wm-browse">Browse</span></div>
+      <div class="tagline">A modern gateway to a safer web</div>
+    </div>
     <form id="ark-search-form">
       <div class="search-box">
         <input type="text" id="ark-search-input" autofocus
-               placeholder="Search {safe_engine} or type a web address">
-        <button type="submit" class="search-btn" title="Search">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+               placeholder="Search {safe_engine} or enter a website address">
+        <button type="submit" class="search-btn" title="Search" aria-label="Search">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
             <circle cx="11" cy="11" r="7"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
         </button>
       </div>
     </form>
-    <div class="tagline">A Modern Gateway to a Safer Web</div>
     <div class="status-pills">
-      <span class="pill"><span class="dot"></span>Memory-Only Privacy</span>
+      <span class="pill"><span class="dot"></span>Memory-only privacy</span>
       <span class="pill"><span class="dot"></span><span id="ark-pill-blocked">{blocked_count} blocked requests</span></span>
       <span class="pill"><span class="dot"></span><span id="ark-pill-https">{https_count} HTTPS upgrades</span></span>
     </div>
     {incognito_note}
+    {favourites}
     <div class="shortcuts-hint">
-      <kbd>Ctrl+K</kbd> Command Palette &nbsp;&bull;&nbsp;
-      <kbd>Ctrl+B</kbd> Sidebar &nbsp;&bull;&nbsp;
-      <kbd>Ctrl+F</kbd> Find &nbsp;&bull;&nbsp;
+      <kbd>Ctrl+K</kbd> Commands &nbsp;&middot;&nbsp;
+      <kbd>Ctrl+B</kbd> Sidebar &nbsp;&middot;&nbsp;
+      <kbd>Alt+S</kbd> Split view &nbsp;&middot;&nbsp;
       <kbd>F12</kbd> DevTools
     </div>
-    <div class="footer">Developed by ARK Ecosystem</div>
+    <div class="footer">ARK Ecosystem</div>
   </div>
   <script>
+    var input = document.getElementById('ark-search-input');
+    // Warm the search connection only after the user shows intent
+    // (focus/typing), never on page load: faster search, no silent
+    // pre-connect to a third party from an idle new-tab page.
+    var warmed = false;
+    function warmSearch() {{
+      if (warmed || !'{engine_origin}') return;
+      warmed = true;
+      var link = document.createElement('link');
+      link.rel = 'preconnect';
+      link.href = '{engine_origin}';
+      document.head.appendChild(link);
+    }}
+    input.addEventListener('focus', warmSearch);
+    input.addEventListener('input', warmSearch);
     document.getElementById('ark-search-form').addEventListener('submit', function (e) {{
       e.preventDefault();
-      var q = document.getElementById('ark-search-input').value.trim();
+      var q = input.value.trim();
       if (!q) return;
       window.location.href = 'arkbrowse://search?q=' + encodeURIComponent(q);
     }});

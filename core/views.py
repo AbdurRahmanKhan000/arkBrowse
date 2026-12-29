@@ -156,6 +156,10 @@ def apply_profile_settings(profile: QWebEngineProfile, settings_manager: Setting
             QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies
         )
         profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+        # Generous in-memory cache (still memory-only: discarded on
+        # close, nothing written to disk) so repeat visits in a
+        # session do not re-download every subresource.
+        profile.setHttpCacheMaximumSize(256 * 1024 * 1024)
     except AttributeError:
         pass
 
@@ -184,6 +188,19 @@ def apply_profile_settings(profile: QWebEngineProfile, settings_manager: Setting
     web_settings.setAttribute(
         QWebEngineSettings.WebAttribute.ScreenCaptureEnabled, True
     )
+    # Speed, privacy-safe: GPU canvas/WebGL in memory;
+    # DNS prefetch stays OFF (it would resolve link hosts before the
+    # user chooses to visit them).
+    for attr, value in (
+        ("Accelerated2dCanvasEnabled", True),
+        ("WebGLEnabled", True),
+        ("ScrollAnimatorEnabled", True),
+        ("DnsPrefetchEnabled", False),
+        ("HyperlinkAuditingEnabled", False),
+    ):
+        web_attr = getattr(QWebEngineSettings.WebAttribute, attr, None)
+        if web_attr is not None:
+            web_settings.setAttribute(web_attr, value)
 
     if not getattr(profile, "_download_connected", False):
         profile.downloadRequested.connect(

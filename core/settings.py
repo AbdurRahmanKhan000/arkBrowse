@@ -26,6 +26,9 @@ class SettingsManager:
         self.path = path or settings_file_path()
         self.data: dict = copy.deepcopy(DEFAULT_SETTINGS)
         self.last_error: str | None = None
+        # Bumped on every change so hot paths (request interceptor)
+        # can cache a settings snapshot instead of re-reading per request.
+        self.revision = 0
         self.load()
 
     def load(self) -> None:
@@ -85,7 +88,9 @@ class SettingsManager:
 
     def set(self, key: str, value) -> bool:
         if key in DEFAULT_SETTINGS and self._valid_value(key, value):
-            self.data[key] = value
+            if self.data.get(key) != value:
+                self.data[key] = value
+                self.revision += 1
             return True
         return False
 

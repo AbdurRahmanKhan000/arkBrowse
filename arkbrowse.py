@@ -8,6 +8,7 @@ QtWebEngine (Chromium).
 
 from __future__ import annotations
 
+import os
 import sys
 from PyQt6.QtCore import QCoreApplication, QEvent, QLocale, Qt
 from PyQt6.QtWidgets import QApplication
@@ -59,6 +60,12 @@ from core.window import BrowserWindow
 
 
 def main() -> int:
+    # GPU rasterisation for page rendering/scrolling. Only set when the
+    # user/environment has not chosen flags themselves.
+    os.environ.setdefault(
+        "QTWEBENGINE_CHROMIUM_FLAGS",
+        "--enable-gpu-rasterization --enable-accelerated-video-decode",
+    )
     QApplication.setApplicationName(APP_NAME)
     QApplication.setOrganizationName(ORG_NAME)
     QApplication.setApplicationVersion(APP_VERSION)

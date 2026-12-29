@@ -2,29 +2,52 @@
 
 from __future__ import annotations
 
+import os
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QIcon, QPainter, QPainterPath, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
 from .config import (
     APP_NAME,
+    APP_VERSION,
     NEW_TAB_URL,
     SEARCH_ENGINES,
     THEME_PALETTES,
+    resource_path,
 )
 from .settings import SettingsManager
+from .styles import apply_windows_titlebar_theme
 from .urltools import classify_omnibox_text, validate_stored_url
+
+
+def _card(title: str) -> tuple[QFrame, QVBoxLayout]:
+    """macOS-Settings-like grouped card with a quiet section label."""
+    frame = QFrame()
+    frame.setObjectName("SettingsCard")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(18, 14, 18, 16)
+    layout.setSpacing(10)
+    label = QLabel(title)
+    label.setObjectName("SectionTitle")
+    layout.addWidget(label)
+    return frame, layout
 
 
 class SettingsDialog(QDialog):
@@ -34,59 +57,100 @@ class SettingsDialog(QDialog):
         self.on_apply = on_apply
 
         self.setWindowTitle(f"{APP_NAME} Settings")
-        self.setMinimumWidth(380)
+        self.setMinimumSize(500, 560)
+        self.resize(540, 700)
+        icon_path = resource_path("icon_512.png")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
+        theme_name = settings_manager.get("theme_name")
+        apply_windows_titlebar_theme(self, dark=(theme_name != "Classic Light"))
 
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(22, 20, 22, 18)
+        outer.setSpacing(14)
 
-        title = QLabel("Appearance")
-        title.setObjectName("SectionTitle")
-        layout.addWidget(title)
+        # Header: red shield logo + title, like an Apple settings sheet.
+        header = QHBoxLayout()
+        header.setSpacing(14)
+        logo = QLabel()
+        logo.setObjectName("SettingsLogo")
+        if os.path.exists(icon_path):
+            pixmap = QPixmap(icon_path).scaled(
+                52, 52,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            rounded = QPixmap(pixmap.size())
+            rounded.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(rounded)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            path = QPainterPath()
+            path.addRoundedRect(0, 0, 52, 52, 13, 13)
+            painter.setClipPath(path)
+            painter.drawPixmap(0, 0, pixmap)
+            painter.end()
+            logo.setPixmap(rounded)
+        logo.setFixedSize(52, 52)
+        header.addWidget(logo)
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        title = QLabel(f"{APP_NAME} Settings")
+        title.setObjectName("SettingsTitle")
+        subtitle = QLabel("Privacy-first browsing, memory-only by design")
+        subtitle.setObjectName("SettingsSubtitle")
+        titles.addWidget(title)
+        titles.addWidget(subtitle)
+        header.addLayout(titles, 1)
+        outer.addLayout(header)
 
+        scroll = QScrollArea()
+        scroll.setObjectName("SettingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 6, 0)
+        layout.setSpacing(14)
+
+        # Appearance
+        card, card_layout = _card("Appearance")
         form = QFormLayout()
         form.setSpacing(10)
-
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         self.theme_combo = QComboBox()
         self.theme_combo.addItems(list(THEME_PALETTES.keys()))
         self.theme_combo.setCurrentText(settings_manager.get("theme_name"))
-        form.addRow("Color theme:", self.theme_combo)
+        form.addRow("Colour theme", self.theme_combo)
+        card_layout.addLayout(form)
+        layout.addWidget(card)
 
-        layout.addLayout(form)
-
-        browsing_title = QLabel("Browsing")
-        browsing_title.setObjectName("SectionTitle")
-        layout.addWidget(browsing_title)
-
+        # Browsing
+        card, card_layout = _card("Browsing")
         form2 = QFormLayout()
         form2.setSpacing(10)
-
         self.startpage_check = QCheckBox("Use the arkBrowse start page as my homepage")
         homepage_is_startpage = settings_manager.get("homepage_url") in (NEW_TAB_URL, "arkbrowse:newtab", "")
         self.startpage_check.setChecked(homepage_is_startpage)
         form2.addRow("", self.startpage_check)
-
         self.homepage_edit = QLineEdit(
             "" if homepage_is_startpage else settings_manager.get("homepage_url")
         )
         self.homepage_edit.setPlaceholderText("https://example.com")
         self.homepage_edit.setEnabled(not homepage_is_startpage)
         self.startpage_check.toggled.connect(lambda checked: self.homepage_edit.setEnabled(not checked))
-        form2.addRow("Custom homepage:", self.homepage_edit)
-
+        form2.addRow("Custom homepage", self.homepage_edit)
         self.search_combo = QComboBox()
         self.search_combo.addItems(list(SEARCH_ENGINES.keys()))
         self.search_combo.setCurrentText(settings_manager.get("default_search_engine"))
-        form2.addRow("Default search engine:", self.search_combo)
+        form2.addRow("Search engine", self.search_combo)
+        card_layout.addLayout(form2)
+        layout.addWidget(card)
 
-        layout.addLayout(form2)
-
-        security_title = QLabel("Security && Privacy")
-        security_title.setObjectName("SectionTitle")
-        layout.addWidget(security_title)
-
+        # Security & privacy / blocking
+        card, card_layout = _card("Security & Privacy")
         self.adblock_check = QCheckBox("Block ads && known trackers")
         self.adblock_check.setChecked(bool(settings_manager.get("adblock_enabled")))
-        layout.addWidget(self.adblock_check)
-
+        card_layout.addWidget(self.adblock_check)
         mode_form = QFormLayout()
         mode_form.setSpacing(10)
         self.blocking_mode_combo = QComboBox()
@@ -96,46 +160,42 @@ class SettingsDialog(QDialog):
         )
         current_mode = settings_manager.get("blocking_mode") or "standard"
         self.blocking_mode_combo.setCurrentIndex(1 if current_mode == "strict" else 0)
-        mode_form.addRow("Blocking mode:", self.blocking_mode_combo)
-        layout.addLayout(mode_form)
-
+        mode_form.addRow("Blocking mode", self.blocking_mode_combo)
+        card_layout.addLayout(mode_form)
         allowlist_label = QLabel(
             "Sites where blocking is paused (remembered). "
             "Pause a site from the Privacy Shield panel."
         )
         allowlist_label.setWordWrap(True)
         allowlist_label.setObjectName("HintLabel")
-        layout.addWidget(allowlist_label)
+        card_layout.addWidget(allowlist_label)
         self.allowlist_widget = QListWidget()
+        self.allowlist_widget.setObjectName("AllowlistWidget")
         self.allowlist_widget.setMaximumHeight(96)
         for site in settings_manager.blocking_allowlist():
             self.allowlist_widget.addItem(site)
-        layout.addWidget(self.allowlist_widget)
+        card_layout.addWidget(self.allowlist_widget)
         allowlist_row = QHBoxLayout()
         self.allowlist_remove_btn = QPushButton("Remove selected site")
         self.allowlist_remove_btn.clicked.connect(self._remove_allowlisted_site)
         allowlist_row.addWidget(self.allowlist_remove_btn)
         allowlist_row.addStretch(1)
-        layout.addLayout(allowlist_row)
-
+        card_layout.addLayout(allowlist_row)
         self.https_check = QCheckBox("Force-upgrade http:// links to https://")
         self.https_check.setChecked(bool(settings_manager.get("force_https_enabled")))
-        layout.addWidget(self.https_check)
+        card_layout.addWidget(self.https_check)
+        layout.addWidget(card)
 
-        privacy_title = QLabel("Privacy && compatibility")
-        privacy_title.setObjectName("SectionTitle")
-        layout.addWidget(privacy_title)
-
+        # Privacy & compatibility
+        card, card_layout = _card("Privacy & Compatibility")
         self.javascript_check = QCheckBox("Allow JavaScript (required by most modern sites)")
         self.javascript_check.setChecked(bool(settings_manager.get("javascript_enabled")))
-        layout.addWidget(self.javascript_check)
-
+        card_layout.addWidget(self.javascript_check)
         self.autoplay_check = QCheckBox("Require a click before media can autoplay")
         self.autoplay_check.setChecked(
             bool(settings_manager.get("autoplay_requires_user_gesture"))
         )
-        layout.addWidget(self.autoplay_check)
-
+        card_layout.addWidget(self.autoplay_check)
         privacy_note = QLabel(
             "Browsing history, cookies, cache, and form data are kept in "
             "memory only and discarded when arkBrowse closes. Files you "
@@ -144,7 +204,24 @@ class SettingsDialog(QDialog):
         )
         privacy_note.setWordWrap(True)
         privacy_note.setObjectName("HintLabel")
-        layout.addWidget(privacy_note)
+        card_layout.addWidget(privacy_note)
+        layout.addWidget(card)
+
+        # About
+        card, card_layout = _card("About")
+        about = QLabel(
+            f"{APP_NAME} {APP_VERSION} — the first project of the "
+            "ARK Ecosystem.\nFast, privacy-first browsing with "
+            "memory-only profiles, HTTPS warnings and tracker blocking."
+        )
+        about.setObjectName("AboutLabel")
+        about.setWordWrap(True)
+        card_layout.addWidget(about)
+        layout.addWidget(card)
+        layout.addStretch(1)
+
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
@@ -153,7 +230,7 @@ class SettingsDialog(QDialog):
         save_btn.setObjectName("PrimaryButton")
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        outer.addWidget(buttons)
 
     def _remove_allowlisted_site(self) -> None:
         row = self.allowlist_widget.currentRow()

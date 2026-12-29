@@ -131,6 +131,27 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
         self.incognito = incognito
         self.engine = engine or load_blocking_engine()
         self._blocked_set = set(self.engine.rules)
+        self._snapshot_key = None
+        self._snapshot = (True, "standard", frozenset(), True)
+
+    def _settings_snapshot(self):
+        """(enabled, mode, allowlisted, force_https), cached by settings
+        revision + incognito session allow-list. The interceptor runs
+        for every subresource; it must not copy lists per request."""
+        key = (
+            getattr(self.settings_manager, "revision", 0),
+            len(self.session_policy.session_blocking_allowlist),
+            hash(frozenset(self.session_policy.session_blocking_allowlist)),
+        )
+        if key != self._snapshot_key:
+            self._snapshot_key = key
+            self._snapshot = (
+                bool(self.settings_manager.get("adblock_enabled")),
+                self.settings_manager.get("blocking_mode") or "standard",
+                self._allowlisted_sites(),
+                bool(self.settings_manager.get("force_https_enabled")),
+            )
+        return self._snapshot
 
     def _is_blocked_host(self, host: str) -> bool:
         return self.engine.match_category(host) is not None
@@ -170,13 +191,14 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
                 except Exception:
                     first_party = QUrl()
                 page_host = first_party.host() if first_party.isValid() else ""
+                enabled, mode, allowlisted, _force = self._settings_snapshot()
                 category = self.engine.decide(
                     host,
                     page_host,
                     is_main_frame=self._is_main_frame(info),
-                    enabled=bool(self.settings_manager.get("adblock_enabled")),
-                    mode=self.settings_manager.get("blocking_mode") or "standard",
-                    allowlisted_sites=self._allowlisted_sites(),
+                    enabled=enabled,
+                    mode=mode,
+                    allowlisted_sites=allowlisted,
                 )
                 if category is not None:
                     page_key = BlockStatsStore.page_key(
@@ -192,7 +214,7 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
             # (http://host:8080 -> https://host:8080) usually breaks the
             # service, so both are left to the navigation warning flow.
             if (
-                self.settings_manager.get("force_https_enabled")
+                self._settings_snapshot()[3]
                 and url.scheme() == "http"
                 and host
                 and not self._is_local_host(host)

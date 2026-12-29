@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import os
 import sys
+import tempfile
 from PyQt6.QtCore import QByteArray, Qt
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 
-from .config import INCOGNITO_ACCENT
+from .config import INCOGNITO_ACCENT, resource_path
 
 _ICON_PATHS: dict[str, str] = {
     "back": (
@@ -229,265 +232,288 @@ def apply_windows_titlebar_theme(window, dark: bool) -> None:
         print(f"[arkBrowse] Could not set native title bar theme ({exc}); continuing with the default title bar.")
 
 
+# White checkbox tick (36x36 PNG). The packaged app ships it as
+# assets/check-white.png; the bytes are also embedded here so a source
+# checkout renders ticks even before assets are generated/copied.
+_CHECK_PNG_BASE64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAAsklEQVR4nO2UQQ7AIAgEl6b//7I9tQcDZlHEpGFuTao7AgoURVGcRTLDWmvtCxZRs68TMtr3S4qQFa6xXcgjAyS2rOfIDFnVsWSAjULeVr1sERrJjKoDbBBakQGAm92c2WwEu96sEPuQMf94DhPWsggZwClkhc7eKA1TyDqZp5Uzc0ct0EJFRKJlaCFLKloGcMwQG7L6PLiGejWMwX3tR1IRwmHvUFT1poT68IxWFkXxWx7i71QunXRfewAAAABJRU5ErkJggg=="
+)
+
+
+def _check_image_path() -> str:
+    path = resource_path("assets/check-white.png")
+    if not os.path.exists(path):
+        path = os.path.join(tempfile.gettempdir(), "arkbrowse-check-white.png")
+        if not os.path.exists(path):
+            try:
+                with open(path, "wb") as f:
+                    f.write(base64.b64decode(_CHECK_PNG_BASE64))
+            except OSError:
+                pass
+    return path.replace(chr(92), "/")
+
+
 def build_stylesheet(palette: dict, incognito: bool = False) -> str:
-    """Turn a flat color palette into a full modern QSS stylesheet string."""
+    """Apple-like design system: calm charcoal, hairlines, soft radii,
+    generous spacing, red used sparingly as the single brand accent.
+    Incognito keeps a purple accent so the mode is unmistakable; the
+    red shield logo itself never changes colour."""
     accent = INCOGNITO_ACCENT if incognito else palette["accent"]
     accent_hover = accent if incognito else palette["accent_hover"]
     hover_bg = palette.get("hover", palette["elevated"])
+    check = _check_image_path()
 
     return f"""
     QMainWindow, QDialog {{
         background-color: {palette['bg']};
         color: {palette['text']};
     }}
-
     QWidget {{
         color: {palette['text']};
         font-family: "Segoe UI", "Inter", "Helvetica Neue", Arial, sans-serif;
         font-size: 10pt;
     }}
+    QToolTip {{
+        background-color: {palette['elevated']};
+        color: {palette['text']};
+        border: 1px solid {palette['border']};
+        border-radius: 8px;
+        padding: 5px 9px;
+        font-size: 9pt;
+    }}
 
-    /* ---- Toolbar / navigation header ---- */
+    /* ---- Toolbar: quiet, hairline-separated ---- */
     QToolBar {{
         background-color: {palette['panel']};
         border: none;
         border-bottom: 1px solid {palette['border']};
-        padding: 5px 8px;
-        spacing: 4px;
+        padding: 7px 10px;
+        spacing: 3px;
     }}
     QToolBar QToolButton {{
         background-color: transparent;
         border: none;
-        border-radius: 8px;
+        border-radius: 9px;
         padding: 6px;
         color: {palette['text']};
     }}
-    QToolBar QToolButton:hover {{
-        background-color: {hover_bg};
-    }}
+    QToolBar QToolButton:hover {{ background-color: {hover_bg}; }}
     QToolBar QToolButton:pressed {{
-        background-color: {accent};
-        color: {palette['accent_text']};
+        background-color: {palette['elevated']};
+        color: {accent};
     }}
     QToolBar QToolButton:checked {{
         background-color: {palette['elevated']};
-        border: 1px solid {accent};
+        color: {accent};
     }}
+    QToolBar QToolButton:disabled {{ color: {palette['text_dim']}; }}
 
-    QLabel#SecurityIcon {{
-        padding: 0 6px 0 8px;
-    }}
+    QLabel#SecurityIcon {{ padding: 0 2px 0 10px; }}
     QLabel#IncognitoBadge {{
         background-color: {palette['elevated']};
         color: {accent};
-        border: 1px solid {accent};
-        border-radius: 6px;
-        font-weight: 700;
-        font-size: 9pt;
-        padding: 3px 9px;
-        margin-right: 4px;
+        border: 1px solid {palette['border']};
+        border-radius: 999px;
+        font-weight: 600;
+        font-size: 8.5pt;
+        padding: 3px 11px;
+        margin-right: 6px;
     }}
     QLabel#ZoomBadge {{
         background-color: {palette['elevated']};
-        color: {accent};
+        color: {palette['text_dim']};
         border: 1px solid {palette['border']};
-        border-radius: 6px;
+        border-radius: 999px;
         font-size: 8.5pt;
         font-weight: 600;
-        padding: 2px 7px;
+        padding: 2px 8px;
     }}
-    QPushButton#ShieldButton {{
+    QToolButton#ShieldButton {{
         background-color: {palette['elevated']};
         border: 1px solid {palette['border']};
-        border-radius: 8px;
-        padding: 4px 9px;
+        border-radius: 14px;
+        padding: 4px 11px;
         font-size: 9pt;
         font-weight: 600;
         color: {palette['text']};
     }}
-    QPushButton#ShieldButton:hover {{
+    QToolButton#ShieldButton:hover {{
         border-color: {accent};
         background-color: {hover_bg};
     }}
+    QToolButton#ShieldButton:pressed {{ background-color: {hover_bg}; }}
 
-    /* ---- Omnibox ---- */
+    /* ---- Omnibox: soft pill, red focus ring ---- */
     QLineEdit#Omnibox {{
         background-color: {palette['elevated']};
-        border: 1px solid {palette['border']};
-        border-radius: 10px;
-        padding: 7px 14px;
+        border: 1px solid transparent;
+        border-radius: 18px;
+        padding: 8px 16px;
         color: {palette['text']};
         font-size: 10.5pt;
         selection-background-color: {accent};
-        selection-color: {palette['accent_text']};
+        selection-color: #FFFFFF;
     }}
-    QLineEdit#Omnibox:hover {{
-        border-color: {palette['text_dim']};
-    }}
+    QLineEdit#Omnibox:hover {{ border-color: {palette['border']}; }}
     QLineEdit#Omnibox:focus {{
         border: 1.5px solid {accent};
         background-color: {palette['bg']};
     }}
 
-    /* ---- Progress bar ---- */
     QProgressBar#LoadProgress {{
         background-color: {palette['panel']};
         border: none;
         max-height: 2px;
         min-height: 2px;
     }}
-    QProgressBar#LoadProgress::chunk {{
-        background-color: {accent};
-    }}
+    QProgressBar#LoadProgress::chunk {{ background-color: {accent}; }}
 
-    /* ---- Context Menu ---- */
+    /* ---- Menus ---- */
     QMenu {{
         background-color: {palette['panel']};
         color: {palette['text']};
         border: 1px solid {palette['border']};
-        border-radius: 10px;
-        padding: 6px 5px;
+        border-radius: 12px;
+        padding: 6px;
     }}
     QMenu::item {{
         background-color: transparent;
-        padding: 7px 26px 7px 12px;
-        border-radius: 6px;
-        margin: 1px 3px;
+        padding: 7px 28px 7px 12px;
+        border-radius: 7px;
+        margin: 1px 2px;
         font-size: 9.8pt;
     }}
-    QMenu::item:selected {{
-        background-color: {hover_bg};
-        color: {palette['text']};
-    }}
-    QMenu::item:disabled {{
-        color: {palette['text_dim']};
-    }}
+    QMenu::item:selected {{ background-color: {hover_bg}; }}
+    QMenu::item:disabled {{ color: {palette['text_dim']}; }}
     QMenu::separator {{
         height: 1px;
         background-color: {palette['border']};
-        margin: 5px 8px;
+        margin: 5px 10px;
     }}
 
-    /* ---- Find Bar ---- */
+    /* ---- Find bar ---- */
     QFrame#FindBar {{
         background-color: {palette['panel']};
         border-bottom: 1px solid {palette['border']};
     }}
     QLineEdit#FindInput {{
         background-color: {palette['elevated']};
-        border: 1px solid {palette['border']};
-        border-radius: 7px;
-        padding: 4px 10px;
-        min-width: 220px;
+        border: 1px solid transparent;
+        border-radius: 9px;
+        padding: 5px 11px;
+        min-width: 230px;
     }}
-    QLineEdit#FindInput:focus {{
-        border-color: {accent};
-    }}
+    QLineEdit#FindInput:focus {{ border-color: {accent}; }}
 
-    /* ---- Technical & Productivity Sidebar ---- */
+    /* ---- Sidebar: frosted-feeling panel, segmented control ---- */
     QFrame#SidePanel {{
         background-color: {palette['panel']};
         border-left: 1px solid {palette['border']};
     }}
-    QListWidget#SideList {{
+    QLabel#SideTitle {{
+        font-size: 13pt;
+        font-weight: 700;
+        padding: 2px 2px 0 2px;
+    }}
+    QPushButton#SegmentButton {{
+        background-color: {palette['elevated']};
+        border: 1px solid transparent;
+        border-radius: 9px;
+        padding: 6px 10px;
+        font-size: 9pt;
+        font-weight: 600;
+        color: {palette['text_dim']};
+    }}
+    QPushButton#SegmentButton:hover {{ color: {palette['text']}; }}
+    QPushButton#SegmentButton:checked {{
+        background-color: {hover_bg};
+        border-color: {palette['border']};
+        color: {palette['text']};
+    }}
+    QListWidget#SideList, QListWidget#CommandList {{
         background-color: transparent;
         border: none;
         outline: none;
     }}
-    QListWidget#SideList::item {{
+    QListWidget#SideList::item, QListWidget#CommandList::item {{
         background-color: {palette['elevated']};
         border: 1px solid transparent;
-        border-radius: 8px;
-        padding: 8px 10px;
-        margin: 3px 6px;
+        border-radius: 11px;
+        padding: 9px 12px;
+        margin: 3px 2px;
     }}
-    QListWidget#SideList::item:hover {{
+    QListWidget#SideList::item:hover, QListWidget#CommandList::item:hover {{
         background-color: {hover_bg};
-        border-color: {palette['border']};
     }}
-    QListWidget#SideList::item:selected {{
+    QListWidget#SideList::item:selected, QListWidget#CommandList::item:selected {{
         border-color: {accent};
         background-color: {hover_bg};
+        color: {palette['text']};
     }}
 
-    /* ---- Command Palette ---- */
+    /* ---- Command palette: floating sheet ---- */
     QDialog#CommandPalette {{
         background-color: {palette['panel']};
-        border: 1.5px solid {accent};
-        border-radius: 12px;
+        border: 1px solid {palette['border']};
+        border-radius: 16px;
     }}
     QLineEdit#CommandInput {{
         background-color: {palette['elevated']};
-        border: 1px solid {palette['border']};
-        border-radius: 8px;
-        padding: 10px 14px;
+        border: 1px solid transparent;
+        border-radius: 11px;
+        padding: 11px 15px;
         font-size: 11pt;
     }}
-    QLineEdit#CommandInput:focus {{
-        border-color: {accent};
-    }}
+    QLineEdit#CommandInput:focus {{ border-color: {accent}; }}
 
-    /* ---- Generic buttons ---- */
+    /* ---- Buttons ---- */
     QPushButton {{
         background-color: {palette['elevated']};
         border: 1px solid {palette['border']};
-        border-radius: 8px;
-        padding: 6px 12px;
+        border-radius: 10px;
+        padding: 7px 14px;
         color: {palette['text']};
+        font-weight: 500;
     }}
-    QPushButton:hover {{
-        border: 1px solid {accent};
-        background-color: {hover_bg};
-    }}
-    QPushButton:pressed {{
-        background-color: {accent};
-        color: {palette['accent_text']};
-    }}
+    QPushButton:hover {{ background-color: {hover_bg}; }}
+    QPushButton:pressed {{ background-color: {palette['border']}; }}
+    QPushButton:focus {{ border-color: {accent}; }}
     QPushButton#IconFlatBtn {{
         background-color: transparent;
         border: none;
-        border-radius: 6px;
-        padding: 4px 6px;
+        border-radius: 8px;
+        padding: 5px 7px;
     }}
-    QPushButton#IconFlatBtn:hover {{
-        background-color: {hover_bg};
-    }}
+    QPushButton#IconFlatBtn:hover {{ background-color: {hover_bg}; }}
     QPushButton#PrimaryButton {{
         background-color: {accent};
-        color: {palette['accent_text']};
+        color: #FFFFFF;
         border: none;
+        border-radius: 10px;
+        padding: 8px 18px;
         font-weight: 600;
     }}
-    QPushButton#PrimaryButton:hover {{
-        background-color: {accent_hover};
-    }}
+    QPushButton#PrimaryButton:hover {{ background-color: {accent_hover}; }}
+    QPushButton#PrimaryButton:pressed {{ background-color: {accent}; }}
 
-    /* ---- Tabs (modern rounded pill/browser tabs) ---- */
-    QTabWidget::pane {{
-        border: none;
-        background-color: {palette['bg']};
-    }}
-    QTabBar {{
-        background-color: {palette['panel']};
-        qproperty-drawBase: 0;
-    }}
+    /* ---- Tabs: floating pills, active tab lifted ---- */
+    QTabWidget::pane {{ border: none; background-color: {palette['bg']}; }}
+    QTabBar {{ background-color: {palette['panel']}; qproperty-drawBase: 0; }}
     QTabBar::tab {{
-        background-color: {palette['panel']};
+        background-color: transparent;
         color: {palette['text_dim']};
         border: 1px solid transparent;
-        border-bottom: none;
-        border-top-left-radius: 10px;
-        border-top-right-radius: 10px;
+        border-radius: 10px;
         padding: 7px 14px;
-        margin: 4px 2px 0px 2px;
-        min-width: 130px;
-        max-width: 230px;
+        margin: 5px 2px;
+        min-width: 132px;
+        max-width: 232px;
+        font-size: 9.8pt;
     }}
     QTabBar::tab:selected {{
-        background-color: {palette['bg']};
+        background-color: {palette['elevated']};
         color: {palette['text']};
         border-color: {palette['border']};
-        border-top: 2px solid {accent};
         font-weight: 600;
     }}
     QTabBar::tab:hover:!selected {{
@@ -496,19 +522,17 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
     }}
     QTabBar::close-button {{
         subcontrol-position: right;
-        border-radius: 4px;
+        border-radius: 5px;
         padding: 2px;
         margin-left: 4px;
     }}
-    QTabBar::close-button:hover {{
-        background-color: {hover_bg};
-    }}
+    QTabBar::close-button:hover {{ background-color: {hover_bg}; }}
     QPushButton#NewTabButton {{
         background-color: transparent;
         border: 1px solid transparent;
-        border-radius: 8px;
+        border-radius: 9px;
         padding: 0px;
-        margin: 3px 6px 3px 2px;
+        margin: 5px 8px 5px 2px;
     }}
     QPushButton#NewTabButton:hover {{
         background-color: {hover_bg};
@@ -517,26 +541,16 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
     QPushButton#TabCloseBtn, QPushButton#TabAudioBtn {{
         background-color: transparent;
         border: none;
-        border-radius: 5px;
+        border-radius: 6px;
         padding: 2px;
         margin: 0px;
     }}
-    QPushButton#TabCloseBtn:hover {{
-        background-color: {palette['danger']};
-    }}
-    QPushButton#TabAudioBtn:hover {{
-        background-color: {hover_bg};
-    }}
+    QPushButton#TabCloseBtn:hover {{ background-color: {hover_bg}; }}
+    QPushButton#TabAudioBtn:hover {{ background-color: {hover_bg}; }}
 
-    /* ---- Active pane indication (main tab vs split) ---- */
     QWidget#SplitPanel[activePane="true"] {{
         border-left: 2px solid {accent};
     }}
-    QTabWidget[activePane="false"]::pane {{
-        border-top: 1px solid {palette['border']};
-    }}
-
-    /* ---- Split View Secondary Header ---- */
     QFrame#SplitHeader {{
         background-color: {palette['panel']};
         border-bottom: 1px solid {palette['border']};
@@ -544,90 +558,113 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
     }}
     QLineEdit#SplitOmnibox {{
         background-color: {palette['elevated']};
-        border: 1px solid {palette['border']};
-        border-radius: 7px;
-        padding: 4px 10px;
+        border: 1px solid transparent;
+        border-radius: 14px;
+        padding: 5px 13px;
         font-size: 9.5pt;
     }}
-    QLineEdit#SplitOmnibox:focus {{
-        border-color: {accent};
-    }}
+    QLineEdit#SplitOmnibox:focus {{ border-color: {accent}; }}
 
-    /* ---- Toast Notification ---- */
+    /* ---- Toast: quiet floating pill ---- */
     QLabel#ToastLabel {{
         background-color: {palette['elevated']};
         color: {palette['text']};
-        border: 1px solid {accent};
-        border-radius: 10px;
-        padding: 8px 16px;
+        border: 1px solid {palette['border']};
+        border-radius: 999px;
+        padding: 9px 18px;
         font-size: 9.5pt;
         font-weight: 600;
     }}
 
-    /* ---- Forms (settings dialog) ---- */
-    QComboBox, QLineEdit {{
-        background-color: {palette['elevated']};
+    /* ---- Settings: grouped cards like macOS Settings ---- */
+    QFrame#SettingsCard {{
+        background-color: {palette['panel']};
         border: 1px solid {palette['border']};
-        border-radius: 6px;
-        padding: 5px 8px;
-        color: {palette['text']};
+        border-radius: 14px;
     }}
-    QComboBox QAbstractItemView {{
-        background-color: {palette['elevated']};
-        color: {palette['text']};
-        selection-background-color: {accent};
-        selection-color: {palette['accent_text']};
-        outline: none;
-    }}
-    QCheckBox {{
-        spacing: 8px;
-        padding: 4px 0;
-    }}
-    QCheckBox::indicator {{
-        width: 16px;
-        height: 16px;
-        border-radius: 4px;
-        border: 1px solid {palette['border']};
-        background-color: {palette['elevated']};
-    }}
-    QCheckBox::indicator:checked {{
-        background-color: {accent};
-        border: 1px solid {accent};
+    QLabel#SettingsTitle {{ font-size: 15pt; font-weight: 700; }}
+    QLabel#SettingsSubtitle {{
+        color: {palette['text_dim']};
+        font-size: 9.5pt;
     }}
     QLabel#SectionTitle {{
-        font-weight: 600;
-        font-size: 11pt;
-        padding-top: 6px;
+        font-weight: 700;
+        font-size: 10pt;
+        color: {palette['text_dim']};
+        padding-top: 4px;
     }}
     QLabel#HintLabel {{
         color: {palette['text_dim']};
         font-size: 9pt;
         padding: 4px 0;
     }}
+    QScrollArea#SettingsScroll {{ border: none; background: transparent; }}
+    QScrollArea#SettingsScroll > QWidget > QWidget {{ background: transparent; }}
 
-    QSplitter::handle {{
-        background-color: {palette['border']};
-        height: 3px;
-        width: 3px;
+    QComboBox, QLineEdit {{
+        background-color: {palette['elevated']};
+        border: 1px solid transparent;
+        border-radius: 9px;
+        padding: 6px 10px;
+        color: {palette['text']};
     }}
-    QSplitter::handle:hover {{
+    QComboBox:hover, QLineEdit:hover {{ border-color: {palette['border']}; }}
+    QComboBox:focus, QLineEdit:focus {{ border-color: {accent}; }}
+    QComboBox QAbstractItemView {{
+        background-color: {palette['panel']};
+        color: {palette['text']};
+        border: 1px solid {palette['border']};
+        border-radius: 10px;
+        selection-background-color: {hover_bg};
+        selection-color: {palette['text']};
+        outline: none;
+        padding: 4px;
+    }}
+    QCheckBox {{ spacing: 9px; padding: 5px 0; }}
+    QCheckBox::indicator {{
+        width: 18px;
+        height: 18px;
+        border-radius: 6px;
+        border: 1.5px solid {palette['border']};
+        background-color: {palette['elevated']};
+    }}
+    QCheckBox::indicator:hover {{ border-color: {palette['text_dim']}; }}
+    QCheckBox::indicator:checked {{
         background-color: {accent};
+        border: 1.5px solid {accent};
+        image: url("{check}");
+    }}
+    QListWidget#AllowlistWidget {{
+        background-color: {palette['elevated']};
+        border: 1px solid {palette['border']};
+        border-radius: 11px;
+        padding: 4px;
+        outline: none;
+    }}
+    QListWidget#AllowlistWidget::item {{
+        border-radius: 7px;
+        padding: 6px 9px;
+    }}
+    QListWidget#AllowlistWidget::item:selected {{
+        background-color: {hover_bg};
+        color: {palette['text']};
     }}
 
-    QScrollBar:vertical {{
-        background: {palette['panel']};
-        width: 8px;
-        margin: 0;
-    }}
+    QSplitter::handle {{ background-color: {palette['border']}; height: 2px; width: 2px; }}
+    QSplitter::handle:hover {{ background-color: {accent}; }}
+    QScrollBar:vertical {{ background: transparent; width: 9px; margin: 2px; }}
     QScrollBar::handle:vertical {{
-        background: {palette['elevated']};
+        background: {palette['hover']};
         border-radius: 4px;
-        min-height: 24px;
+        min-height: 28px;
     }}
-    QScrollBar::handle:vertical:hover {{
-        background: {accent};
+    QScrollBar::handle:vertical:hover {{ background: {palette['text_dim']}; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+    QScrollBar:horizontal {{ background: transparent; height: 9px; margin: 2px; }}
+    QScrollBar::handle:horizontal {{
+        background: {palette['hover']};
+        border-radius: 4px;
+        min-width: 28px;
     }}
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-        height: 0;
-    }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
     """

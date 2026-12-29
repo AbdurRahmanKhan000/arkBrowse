@@ -35,12 +35,14 @@ from PyQt6.QtWidgets import (
     QTabBar,
     QTabWidget,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from .config import (
     APP_NAME,
+    BRAND_RED,
     NEW_TAB_URL,
     THEME_PALETTES,
     resource_path,
@@ -82,8 +84,8 @@ class CommandPalette(QDialog):
         self._all_commands = commands
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
 
         self.input = QLineEdit()
         self.input.setObjectName("CommandInput")
@@ -93,7 +95,7 @@ class CommandPalette(QDialog):
         layout.addWidget(self.input)
 
         self.list_widget = QListWidget()
-        self.list_widget.setObjectName("SideList")
+        self.list_widget.setObjectName("CommandList")
         self.list_widget.itemActivated.connect(self._execute_item)
         layout.addWidget(self.list_widget)
 
@@ -170,7 +172,7 @@ class BrowserWindow(QMainWindow):
         self.resize(1320, 840)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
 
-        icon_path = resource_path("logo.png")
+        icon_path = resource_path("icon_512.png")
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
 
@@ -395,8 +397,12 @@ class BrowserWindow(QMainWindow):
         self.side_panel.hide()
 
         layout = QVBoxLayout(self.side_panel)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        self.side_title = QLabel("Bookmarks")
+        self.side_title.setObjectName("SideTitle")
+        layout.addWidget(self.side_title)
 
         # Header tabs
         tab_row = QHBoxLayout()
@@ -410,6 +416,7 @@ class BrowserWindow(QMainWindow):
             ("privacy", self.sb_btn_privacy),
         ):
             btn.setCheckable(True)
+            btn.setObjectName("SegmentButton")
             btn.clicked.connect(lambda _c=False, k=key: self._switch_sidebar_tab(k))
             tab_row.addWidget(btn)
 
@@ -421,6 +428,10 @@ class BrowserWindow(QMainWindow):
 
         self.side_list = QListWidget()
         self.side_list.setObjectName("SideList")
+        self.side_list.setWordWrap(True)
+        self.side_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         # itemActivated only: connecting itemClicked too fired every
         # bookmark/download action twice.
         self.side_list.itemActivated.connect(self._on_side_item_activated)
@@ -472,6 +483,11 @@ class BrowserWindow(QMainWindow):
 
     def _switch_sidebar_tab(self, tab: str) -> None:
         self._sidebar_tab = tab
+        if hasattr(self, "side_title"):
+            self.side_title.setText(
+                {"bookmarks": "Bookmarks", "downloads": "Downloads",
+                 "privacy": "Privacy Shield"}.get(tab, "Sidebar")
+            )
         self.sb_btn_bookmarks.setChecked(tab == "bookmarks")
         self.sb_btn_downloads.setChecked(tab == "downloads")
         self.sb_btn_privacy.setChecked(tab == "privacy")
@@ -730,7 +746,7 @@ class BrowserWindow(QMainWindow):
         if hasattr(view, "_tab_audio_btn"):
             muted = view.page().isAudioMuted()
             view._tab_audio_btn.setIcon(
-                make_svg_icon("volume_off" if muted else "volume_on", palette["accent"] if muted else color, 12)
+                make_svg_icon("volume_off" if muted else "volume_on", BRAND_RED if muted else color, 12)
             )
 
     def _on_tab_audible_changed(self, view: BrowserView, audible: bool) -> None:
@@ -795,13 +811,18 @@ class BrowserWindow(QMainWindow):
     def _build_toolbar(self) -> None:
         toolbar = QToolBar("Navigation")
         toolbar.setMovable(False)
-        toolbar.setIconSize(QSize(19, 19))
+        toolbar.setIconSize(QSize(18, 18))
         self.addToolBar(toolbar)
 
         if self.incognito:
             badge = QLabel("Incognito")
             badge.setObjectName("IncognitoBadge")
-            toolbar.addWidget(badge)
+            # Container: Qt toolbar clips border-radius on direct widgets.
+            badge_wrap = QWidget()
+            badge_layout = QHBoxLayout(badge_wrap)
+            badge_layout.setContentsMargins(2, 2, 2, 2)
+            badge_layout.addWidget(badge)
+            toolbar.addWidget(badge_wrap)
 
         self.back_action = QAction(self)
         self.back_action.setToolTip("Back (Alt+Left)")
@@ -845,11 +866,19 @@ class BrowserWindow(QMainWindow):
         self.bookmark_action.triggered.connect(self._toggle_current_bookmark)
         toolbar.addAction(self.bookmark_action)
 
-        self.shield_btn = QPushButton(" 0")
+        self.shield_btn = QToolButton()
+        self.shield_btn.setText(" 0")
+        self.shield_btn.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
         self.shield_btn.setObjectName("ShieldButton")
         self.shield_btn.setToolTip("Privacy Shield — blocked requests on this page; click for details")
         self.shield_btn.clicked.connect(lambda: self.toggle_sidebar(tab="privacy"))
-        toolbar.addWidget(self.shield_btn)
+        shield_wrap = QWidget()
+        shield_layout = QHBoxLayout(shield_wrap)
+        shield_layout.setContentsMargins(2, 2, 2, 2)
+        shield_layout.addWidget(self.shield_btn)
+        toolbar.addWidget(shield_wrap)
 
         self.cmd_action = QAction(self)
         self.cmd_action.setToolTip("Command Palette (Ctrl+K)")
@@ -1306,10 +1335,24 @@ class BrowserWindow(QMainWindow):
             self.zoom_badge.setText(f"{pct}%")
             self.zoom_badge_action.setVisible(True)
 
-    def _refresh_stats_ui(self) -> None:
+    def _refresh_stats_ui(self, force: bool = False) -> None:
         if not hasattr(self, "shield_btn"):
             return
         page_total = self._current_page_stats().total
+        signature = (
+            page_total,
+            self.session_policy.blocked_count,
+            self.session_policy.https_upgraded_count,
+            self._current_site_host(),
+            self.blocking_paused_for_current_site(),
+            bool(self.settings_manager.get("adblock_enabled")),
+            self.settings_manager.get("blocking_mode"),
+            self._sidebar_open,
+            self._sidebar_tab,
+        )
+        if not force and signature == getattr(self, "_stats_signature", None):
+            return
+        self._stats_signature = signature
         self.shield_btn.setText(f" {page_total}")
         self.shield_btn.setToolTip(
             f"Privacy Shield — {page_total} blocked on this page, "
@@ -1403,7 +1446,7 @@ class BrowserWindow(QMainWindow):
         self._icon_lock_open = make_svg_icon("lock_open", palette.get("danger", color))
         self._icon_window = make_svg_icon("window", color)
         self._icon_star = make_svg_icon("star", color)
-        self._icon_star_filled = make_svg_icon("star_filled", accent)
+        self._icon_star_filled = make_svg_icon("star_filled", BRAND_RED)
 
         self.back_action.setIcon(make_svg_icon("back", color))
         self.forward_action.setIcon(make_svg_icon("forward", color))
@@ -1415,7 +1458,17 @@ class BrowserWindow(QMainWindow):
         self.sidebar_action.setIcon(make_svg_icon("sidebar", color))
         self.devtools_action.setIcon(make_svg_icon("devtools", color))
         self.cmd_action.setIcon(make_svg_icon("command", color))
-        self.shield_btn.setIcon(make_svg_icon("shield", accent, 16))
+        self.shield_btn.setIcon(make_svg_icon("shield", BRAND_RED, 16))
+        # Direct stylesheet: object-name QSS radius does not render on
+        # this toolbar button under Qt; direct style does (verified).
+        self.shield_btn.setStyleSheet(
+            f"QToolButton {{ background-color: {palette['elevated']};"
+            f" border: 1px solid {palette['border']}; border-radius: 14px;"
+            f" padding: 4px 11px; font-size: 9pt; font-weight: 600;"
+            f" color: {palette['text']}; }}"
+            f"QToolButton:hover {{ border-color: {BRAND_RED};"
+            f" background-color: {palette.get('hover', palette['elevated'])}; }}"
+        )
         self.find_prev_btn.setIcon(make_svg_icon("up", color, 16))
         self.find_next_btn.setIcon(make_svg_icon("down", color, 16))
         self.find_close_btn.setIcon(make_svg_icon("close", color, 16))

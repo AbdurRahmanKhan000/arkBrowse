@@ -10,6 +10,7 @@ arkBrowse-portable\
   arkBrowse.exe     native launcher (double-click this)
   README.txt
   app\              arkbrowse.py, core\, filters.txt, logo/icons
+                  (icon_512.png, icon_256.png, assets\check-white.png required)
   runtime\          embeddable Python 3.12 + stripped PyQt6/QtWebEngine
 ```
 

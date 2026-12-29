@@ -44,7 +44,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int show) 
     wchar_t buf[8192], oldPath[4096];
     SetEnvironmentVariableW(L"PYTHONHOME", runtime);
     SetEnvironmentVariableW(L"PYTHONNOUSERSITE", L"1");
-    SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
+    // Bytecode caching stays ON: the extracted folder is writable
+    // (%LOCALAPPDATA%), so repeat launches skip recompiling modules.
     wsprintfW(buf, L"%s\\Lib\\site-packages\\PyQt6\\Qt6\\plugins", runtime);
     SetEnvironmentVariableW(L"QT_PLUGIN_PATH", buf);
     wsprintfW(buf, L"%s\\Lib\\site-packages\\PyQt6\\Qt6\\bin\\QtWebEngineProcess.exe", runtime);
