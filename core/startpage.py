@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import base64
 import html as html_lib
-import ipaddress
-import re
 from urllib.parse import quote_plus
 from PyQt6.QtCore import QUrl, QUrlQuery
 
@@ -14,76 +12,43 @@ from .config import (
     SEARCH_ENGINES,
     resource_path,
 )
+from .urltools import classify_omnibox_text, looks_like_url_text
 
-_HOSTNAME_RE = re.compile(
-    r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+"
-    r"(?:[a-zA-Z]{2,63}|local)(?::[0-9]{1,5})?(?:[/?#].*)?$",
-    re.IGNORECASE,
-)
-_LOCALHOST_RE = re.compile(
-    r"^localhost(?::[0-9]{1,5})?(?:[/?#].*)?$", re.IGNORECASE
-)
-_BRACKETED_IPV6_RE = re.compile(
-    r"^\[[0-9a-fA-F:.%]+\](?::[0-9]{1,5})?(?:[/?#].*)?$"
-)
-
-
-def looks_like_url(text: str) -> bool:
+def looks_like_url(text: str, *, from_search_bridge: bool = False) -> bool:
     """Check if omnibox text looks like a URL or domain rather than a search."""
+    return looks_like_url_text(text, from_search_bridge=from_search_bridge)
+
+
+def build_navigation_url(
+    text: str, search_engine: str, *, from_search_bridge: bool = False
+) -> QUrl:
+    """Turn omnibox text into a QUrl (address or search query).
+
+    Bare local/LAN addresses default to http://, public addresses to
+    https://, invalid ports and dangerous schemes become a search.
+    """
     text = text.strip()
-    if not text or " " in text:
-        return False
-    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", text):
-        return True
-    try:
-        ipaddress.ip_address(text)
-        return True
-    except ValueError:
-        pass
-    if _LOCALHOST_RE.match(text):
-        return True
-    if text.lower().startswith("www."):
-        return True
-    host_part = re.split(r"[/?#]", text, maxsplit=1)[0]
-    host_without_port = host_part.rsplit(":", 1)[0] if ":" in host_part else host_part
-    try:
-        ipaddress.ip_address(host_without_port.strip("[]"))
-        return True
-    except ValueError:
-        pass
-    if _BRACKETED_IPV6_RE.match(text):
-        return True
-    if _HOSTNAME_RE.match(text):
-        return True
-    return False
-
-
-def build_navigation_url(text: str, search_engine: str) -> QUrl:
-    """Turn omnibox text into a QUrl (upgraded address or search query)."""
-    text = text.strip()
-    if looks_like_url(text):
-        if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", text):
-            host_part = re.split(r"[/?#]", text, maxsplit=1)[0]
-            try:
-                address = ipaddress.ip_address(host_part)
-                if address.version == 6:
-                    text = f"[{host_part}]" + text[len(host_part):]
-            except ValueError:
-                pass
-            text = "https://" + text
-        return QUrl(text)
-
+    classified = classify_omnibox_text(text, from_search_bridge=from_search_bridge)
+    if classified is not None:
+        return QUrl(classified)
     base_url = SEARCH_ENGINES.get(search_engine, SEARCH_ENGINES["Google"])
     return QUrl(base_url + quote_plus(text))
 
 
 def parse_search_pseudo_url(url: QUrl, search_engine: str) -> QUrl | None:
-    """Parse arkbrowse://search?q=... pseudo-URL into a target navigation URL."""
+    """Parse arkbrowse://search?q=... pseudo-URL into a target navigation URL.
+
+    The query is classified with the restricted bridge scheme allowlist,
+    so file:/javascript:/data: typed into the start-page search box can
+    only ever become a web search, never a local/dangerous navigation.
+    Callers must additionally verify the requesting page is the start
+    page (origin check in ArkWebEnginePage.acceptNavigationRequest).
+    """
     if url.scheme() == "arkbrowse" and url.host() == "search":
         query_text = QUrlQuery(url).queryItemValue(
             "q", QUrl.ComponentFormattingOption.FullyDecoded
         )
-        return build_navigation_url(query_text, search_engine)
+        return build_navigation_url(query_text, search_engine, from_search_bridge=True)
     return None
 
 

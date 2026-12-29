@@ -60,9 +60,11 @@ from .styles import (
     build_stylesheet,
     make_svg_icon,
 )
+from .urltools import is_local_or_lan_host, validate_stored_url
 from .views import (
     BrowserView,
     apply_profile_settings,
+    downloads_list,
     shared_browser_session,
 )
 
@@ -152,6 +154,8 @@ class BrowserWindow(QMainWindow):
         self._sidebar_tab = "bookmarks"
         self._devtools_view: QWebEngineView | None = None
         self._devtools_target: BrowserView | None = None
+        self._active_pane = "main"  # "main" (tab) or "split"
+        self._omnibox_last_synced = ""
 
         if session_policy is None:
             if incognito:
@@ -190,7 +194,7 @@ class BrowserWindow(QMainWindow):
                     self.settings_manager, self.session_policy, self.profile
                 )
                 self.profile.setUrlRequestInterceptor(self.interceptor)
-        apply_profile_settings(self.profile, self.settings_manager)
+        apply_profile_settings(self.profile, self.settings_manager, incognito=self.incognito)
 
         # --- Root container with progress bar, find bar, main splitter, and sidebar ---
         root_widget = QWidget()
@@ -270,7 +274,9 @@ class BrowserWindow(QMainWindow):
             self.add_tab(url=initial_url, focus=True)
         else:
             start_url = self.settings_manager.get("homepage_url")
-            if start_url in (NEW_TAB_URL, "arkbrowse:newtab", "", None):
+            if start_url in (NEW_TAB_URL, "arkbrowse:newtab", "", None) or not validate_stored_url(
+                start_url, allow_new_tab=True
+            ):
                 self.add_tab(focus=True)
             else:
                 self.add_tab(url=QUrl(start_url), focus=True)
@@ -278,6 +284,11 @@ class BrowserWindow(QMainWindow):
     # -- Event filter for middle-click tab close -----------------------------
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.FocusIn and hasattr(self, "split_omnibox"):
+            if obj is self.split_omnibox:
+                self._set_active_pane("split")
+            elif obj is getattr(self, "omnibox", None):
+                self._set_active_pane("main")
         if obj is self.tabs.tabBar() and event.type() == QEvent.Type.MouseButtonRelease:
             if event.button() == Qt.MouseButton.MiddleButton:
                 idx = self.tabs.tabBar().tabAt(event.pos())
@@ -343,7 +354,7 @@ class BrowserWindow(QMainWindow):
         self.find_input.selectAll()
 
     def hide_find_bar(self) -> None:
-        view = self.current_view()
+        view = self.active_view()
         if view is not None:
             view.findText("")
         self._find_anim.stop()
@@ -361,7 +372,7 @@ class BrowserWindow(QMainWindow):
             self.find_bar.hide()
 
     def _find_text(self, forward: bool = True) -> None:
-        view = self.current_view()
+        view = self.active_view()
         if view is None:
             return
         query = self.find_input.text()
@@ -408,8 +419,9 @@ class BrowserWindow(QMainWindow):
 
         self.side_list = QListWidget()
         self.side_list.setObjectName("SideList")
+        # itemActivated only: connecting itemClicked too fired every
+        # bookmark/download action twice.
         self.side_list.itemActivated.connect(self._on_side_item_activated)
-        self.side_list.itemClicked.connect(self._on_side_item_activated)
         layout.addWidget(self.side_list, 1)
 
         self.side_footer_btn = QPushButton("Remove Selected Bookmark")
@@ -492,7 +504,11 @@ class BrowserWindow(QMainWindow):
                 item.setData(Qt.ItemDataRole.UserRole, ("download", dl["folder"]))
                 self.side_list.addItem(item)
             if self.side_list.count() == 0:
-                self.side_list.addItem("No downloads in this session.")
+                self.side_list.addItem(
+                    "No incognito downloads in this session."
+                    if self.incognito
+                    else "No downloads in this session."
+                )
         else:
             self.side_footer_btn.setText("Clear Session Cache")
             self.side_footer_btn.show()
@@ -529,7 +545,11 @@ class BrowserWindow(QMainWindow):
             if item is not None:
                 data = item.data(Qt.ItemDataRole.UserRole)
                 if isinstance(data, tuple) and data[0] == "bookmark":
-                    self.settings_manager.remove_bookmark(data[1])
+                    if self.incognito:
+                        self.show_toast("Bookmarks cannot be changed in Incognito")
+                        return
+                    if not self.settings_manager.remove_bookmark(data[1]):
+                        self.show_toast(self.settings_manager.last_error or "Could not save settings")
                     self._populate_sidebar()
                     self._update_bookmark_star()
         elif self._sidebar_tab == "downloads":
@@ -544,6 +564,8 @@ class BrowserWindow(QMainWindow):
 
     def _build_split_panel(self) -> None:
         self.split_panel = QWidget()
+        self.split_panel.setObjectName("SplitPanel")
+        self.split_panel.setProperty("activePane", False)
         layout = QVBoxLayout(self.split_panel)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -584,9 +606,8 @@ class BrowserWindow(QMainWindow):
         layout.addWidget(header)
 
         self.split_view = BrowserView(self, self.profile)
-        self.split_view.urlChanged.connect(
-            lambda q: self.split_omnibox.setText("" if q.scheme() == "arkbrowse" else q.toString())
-        )
+        self.split_view.urlChanged.connect(self._on_split_url_changed)
+        self.split_omnibox.installEventFilter(self)
         layout.addWidget(self.split_view, 1)
 
     def toggle_split_view(self, force: bool | None = None) -> None:
@@ -597,12 +618,26 @@ class BrowserWindow(QMainWindow):
             self.split_panel.show()
             self.workspace_splitter.setSizes([660, 660])
             self.split_action.setChecked(True)
+            self._set_active_pane("split")
             self.split_omnibox.setFocus()
         else:
             self.split_panel.hide()
             self.split_action.setChecked(False)
+            self._set_active_pane("main")
+
+    def _on_split_url_changed(self, qurl: QUrl) -> None:
+        if qurl.scheme().lower() in ("http", "https", "ftp", "file"):
+            self.split_view._ark_start_page = False
+        text = "" if qurl.scheme() == "arkbrowse" else qurl.toString()
+        if not self.split_omnibox.hasFocus():
+            self.split_omnibox.setText(text)
+        if self._active_pane == "split":
+            self._sync_omnibox_and_security(qurl)
+            self._update_bookmark_star()
+            self._update_zoom_badge(self.split_view)
 
     def _navigate_split_omnibox(self) -> None:
+        self._set_active_pane("split")
         text = self.split_omnibox.text().strip()
         if not text:
             return
@@ -639,7 +674,7 @@ class BrowserWindow(QMainWindow):
         self.show_toast("Tab muted" if muted else "Tab unmuted")
 
     def _toggle_mute_current_tab(self) -> None:
-        view = self.current_view()
+        view = self.active_view()
         if view is not None:
             self._toggle_mute_view(view)
 
@@ -656,11 +691,14 @@ class BrowserWindow(QMainWindow):
     # -- DevTools Split Pane (F12) -------------------------------------------
 
     def open_devtools(self, view: BrowserView | None = None) -> None:
-        target = view or self.current_view()
+        target = view or self.active_view()
         if target is None:
             return
         if self._devtools_view is None:
+            # DevTools page on THIS window's profile: an incognito target
+            # must never inspect through the normal/default profile.
             self._devtools_view = QWebEngineView()
+            self._devtools_view.setPage(QWebEnginePage(self.profile, self._devtools_view))
             self.main_splitter.addWidget(self._devtools_view)
             self.main_splitter.setSizes([540, 280])
         target.page().setDevToolsPage(self._devtools_view.page())
@@ -692,12 +730,12 @@ class BrowserWindow(QMainWindow):
 
         self.back_action = QAction(self)
         self.back_action.setToolTip("Back (Alt+Left)")
-        self.back_action.triggered.connect(lambda: self.current_view() and self.current_view().back())
+        self.back_action.triggered.connect(lambda: self.active_view() and self.active_view().back())
         toolbar.addAction(self.back_action)
 
         self.forward_action = QAction(self)
         self.forward_action.setToolTip("Forward (Alt+Right)")
-        self.forward_action.triggered.connect(lambda: self.current_view() and self.current_view().forward())
+        self.forward_action.triggered.connect(lambda: self.active_view() and self.active_view().forward())
         toolbar.addAction(self.forward_action)
 
         self.reload_action = QAction(self)
@@ -719,6 +757,7 @@ class BrowserWindow(QMainWindow):
         self.omnibox.setPlaceholderText("Search or enter a website address (Ctrl+L)")
         self.omnibox.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.omnibox.returnPressed.connect(self._navigate_from_omnibox)
+        self.omnibox.installEventFilter(self)
         toolbar.addWidget(self.omnibox)
 
         self.zoom_badge = QLabel("100%")
@@ -744,7 +783,7 @@ class BrowserWindow(QMainWindow):
 
         self.reader_action = QAction(self)
         self.reader_action.setToolTip("Reader / Focus Mode (Alt+R)")
-        self.reader_action.triggered.connect(lambda: self.current_view() and self.current_view().toggle_reader_mode())
+        self.reader_action.triggered.connect(lambda: self.active_view() and self.active_view().toggle_reader_mode())
         toolbar.addAction(self.reader_action)
 
         self.split_action = QAction(self)
@@ -755,7 +794,7 @@ class BrowserWindow(QMainWindow):
 
         self.screenshot_action = QAction(self)
         self.screenshot_action.setToolTip("Capture Screenshot (Ctrl+Shift+S)")
-        self.screenshot_action.triggered.connect(lambda: self.current_view() and self.current_view().capture_screenshot())
+        self.screenshot_action.triggered.connect(lambda: self.active_view() and self.active_view().capture_screenshot())
         toolbar.addAction(self.screenshot_action)
 
         self.sidebar_action = QAction(self)
@@ -792,7 +831,7 @@ class BrowserWindow(QMainWindow):
             (QKeySequence("Ctrl+T"), lambda: self.add_tab(focus=True)),
             (QKeySequence("Ctrl+Shift+T"), self._reopen_closed_tab),
             (QKeySequence("Ctrl+N"), self._open_new_window),
-            (QKeySequence("Ctrl+W"), lambda: self.close_tab(self.tabs.currentIndex())),
+            (QKeySequence("Ctrl+W"), self._close_active),
             (QKeySequence("Ctrl+L"), self._focus_omnibox),
             (QKeySequence("Ctrl+K"), self.open_command_palette),
             (QKeySequence("Ctrl+Shift+P"), self.open_command_palette),
@@ -802,18 +841,18 @@ class BrowserWindow(QMainWindow):
             (QKeySequence("Escape"), self.hide_find_bar),
             (QKeySequence("F12"), self.toggle_devtools),
             (QKeySequence("Ctrl+Shift+I"), self.toggle_devtools),
-            (QKeySequence("Alt+R"), lambda: self.current_view() and self.current_view().toggle_reader_mode()),
+            (QKeySequence("Alt+R"), lambda: self.active_view() and self.active_view().toggle_reader_mode()),
             (QKeySequence("Alt+S"), self.toggle_split_view),
-            (QKeySequence("Ctrl+Shift+S"), lambda: self.current_view() and self.current_view().capture_screenshot()),
+            (QKeySequence("Ctrl+Shift+S"), lambda: self.active_view() and self.active_view().capture_screenshot()),
             (QKeySequence("Ctrl+M"), self._toggle_mute_current_tab),
-            (QKeySequence("Ctrl+U"), lambda: self.current_view() and self.current_view()._view_source()),
+            (QKeySequence("Ctrl+U"), lambda: self.active_view() and self.active_view()._view_source()),
             (QKeySequence("Ctrl+R"), self._reload_current),
             (QKeySequence("F5"), self._reload_current),
             (QKeySequence("Ctrl+Shift+N"), lambda: self._open_incognito_window()),
-            (QKeySequence("Alt+Left"), lambda: self.current_view() and self.current_view().back()),
-            (QKeySequence("Alt+Right"), lambda: self.current_view() and self.current_view().forward()),
-            (QKeySequence("Ctrl+S"), lambda: self.current_view() and self.current_view().page().triggerAction(QWebEnginePage.WebAction.SavePage)),
-            (QKeySequence("Ctrl+P"), lambda: self.current_view() and self.current_view()._print_page()),
+            (QKeySequence("Alt+Left"), lambda: self.active_view() and self.active_view().back()),
+            (QKeySequence("Alt+Right"), lambda: self.active_view() and self.active_view().forward()),
+            (QKeySequence("Ctrl+S"), lambda: self.active_view() and self.active_view().page().triggerAction(QWebEnginePage.WebAction.SavePage)),
+            (QKeySequence("Ctrl+P"), lambda: self.active_view() and self.active_view()._print_page()),
             (QKeySequence("Ctrl++"), lambda: self._adjust_zoom(0.1)),
             (QKeySequence("Ctrl+="), lambda: self._adjust_zoom(0.1)),
             (QKeySequence("Ctrl+-"), lambda: self._adjust_zoom(-0.1)),
@@ -838,21 +877,21 @@ class BrowserWindow(QMainWindow):
     def open_command_palette(self) -> None:
         commands = [
             ("New Tab", "Ctrl+T", lambda: self.add_tab(focus=True)),
-            ("Close Current Tab", "Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex())),
+            ("Close Current Tab / Split Pane", "Ctrl+W", self._close_active),
             ("Reopen Closed Tab", "Ctrl+Shift+T", self._reopen_closed_tab),
             ("New Window", "Ctrl+N", self._open_new_window),
             ("New Incognito Window", "Ctrl+Shift+N", lambda: self._open_incognito_window()),
             ("Toggle Sidebar (Bookmarks / Downloads / Privacy)", "Ctrl+B", lambda: self.toggle_sidebar()),
             ("Toggle Developer Tools", "F12", self.toggle_devtools),
-            ("Toggle Reader / Focus Mode", "Alt+R", lambda: self.current_view() and self.current_view().toggle_reader_mode()),
+            ("Toggle Reader / Focus Mode", "Alt+R", lambda: self.active_view() and self.active_view().toggle_reader_mode()),
             ("Toggle Split-Screen Study View", "Alt+S", self.toggle_split_view),
-            ("Capture Page Screenshot", "Ctrl+Shift+S", lambda: self.current_view() and self.current_view().capture_screenshot()),
+            ("Capture Page Screenshot", "Ctrl+Shift+S", lambda: self.active_view() and self.active_view().capture_screenshot()),
             ("Mute / Unmute Current Tab", "Ctrl+M", self._toggle_mute_current_tab),
             ("Find in Page", "Ctrl+F", self.show_find_bar),
             ("Bookmark Current Page", "Ctrl+D", self._toggle_current_bookmark),
-            ("Save Page As...", "Ctrl+S", lambda: self.current_view() and self.current_view().page().triggerAction(QWebEnginePage.WebAction.SavePage)),
-            ("Print Page...", "Ctrl+P", lambda: self.current_view() and self.current_view()._print_page()),
-            ("View Page Source", "Ctrl+U", lambda: self.current_view() and self.current_view()._view_source()),
+            ("Save Page As...", "Ctrl+S", lambda: self.active_view() and self.active_view().page().triggerAction(QWebEnginePage.WebAction.SavePage)),
+            ("Print Page...", "Ctrl+P", lambda: self.active_view() and self.active_view()._print_page()),
+            ("View Page Source", "Ctrl+U", lambda: self.active_view() and self.active_view()._view_source()),
             ("Zoom In", "Ctrl++", lambda: self._adjust_zoom(0.1)),
             ("Zoom Out", "Ctrl+-", lambda: self._adjust_zoom(-0.1)),
             ("Reset Zoom (100%)", "Ctrl+0", self._reset_zoom),
@@ -889,19 +928,68 @@ class BrowserWindow(QMainWindow):
 
     def _quick_set_theme(self, theme_name: str) -> None:
         self.settings_manager.set("theme_name", theme_name)
-        self.settings_manager.save()
+        if not self.settings_manager.save():
+            self.show_toast(self.settings_manager.last_error or "Could not save settings")
         self._on_settings_applied()
 
     def _toggle_adblock(self) -> None:
         current = bool(self.settings_manager.get("adblock_enabled"))
         self.settings_manager.set("adblock_enabled", not current)
-        self.settings_manager.save()
+        if not self.settings_manager.save():
+            self.show_toast(self.settings_manager.last_error or "Could not save settings")
         self._refresh_stats_ui()
 
     # -- Tab management ------------------------------------------------------
 
     def current_view(self) -> BrowserView | None:
         return self.tabs.currentWidget()
+
+    def active_view(self) -> BrowserView | None:
+        """The pane shortcuts/toolbar act on: split when focused, else tab."""
+        if (
+            self._active_pane == "split"
+            and hasattr(self, "split_panel")
+            and not self.split_panel.isHidden()
+        ):
+            return self.split_view
+        return self.current_view()
+
+    def _set_active_pane(self, pane: str) -> None:
+        if pane == "split" and (
+            not hasattr(self, "split_panel") or self.split_panel.isHidden()
+        ):
+            pane = "main"
+        changed = pane != self._active_pane
+        self._active_pane = pane
+        if hasattr(self, "split_panel"):
+            self.split_panel.setProperty("activePane", pane == "split")
+            self.split_panel.style().unpolish(self.split_panel)
+            self.split_panel.style().polish(self.split_panel)
+        if hasattr(self, "tabs"):
+            self.tabs.setProperty("activePane", pane == "main")
+            self.tabs.style().unpolish(self.tabs)
+            self.tabs.style().polish(self.tabs)
+        if changed:
+            view = self.active_view()
+            if view is not None and hasattr(self, "omnibox"):
+                self._sync_omnibox_and_security(view.url(), force=True)
+                self._update_bookmark_star()
+                self._update_zoom_badge(view)
+                self._update_reload_action(view)
+
+    def _note_view_focused(self, view: BrowserView) -> None:
+        if hasattr(self, "split_view") and view is self.split_view:
+            self._set_active_pane("split")
+        elif self.tabs.indexOf(view) != -1:
+            self._set_active_pane("main")
+
+    def _close_active(self) -> None:
+        """Ctrl+W: close the focused pane, never the wrong tab."""
+        if self._active_pane == "split" and not self.split_panel.isHidden():
+            self.toggle_split_view(force=False)
+            self.show_toast("Split view closed")
+            return
+        self.close_tab(self.tabs.currentIndex())
 
     def add_tab(self, url: QUrl | None = None, focus: bool = False) -> BrowserView:
         view = BrowserView(self, self.profile)
@@ -951,6 +1039,7 @@ class BrowserWindow(QMainWindow):
         if url is None or not url.toString():
             self._show_start_page(view)
         else:
+            view._ark_start_page = False
             view.setUrl(url)
 
         if focus:
@@ -970,6 +1059,7 @@ class BrowserWindow(QMainWindow):
             blocked_count=self.session_policy.blocked_count,
             https_count=self.session_policy.https_upgraded_count,
         )
+        view._ark_start_page = True
         view.setHtml(html, QUrl(NEW_TAB_URL))
 
     def close_tab(self, index: int) -> None:
@@ -983,6 +1073,9 @@ class BrowserWindow(QMainWindow):
             if widget is self._devtools_target and self._devtools_view is not None:
                 widget.page().setDevToolsPage(None)
                 self._devtools_target = None
+                self._devtools_view.hide()
+                if hasattr(self, "devtools_action"):
+                    self.devtools_action.setChecked(False)
         self.tabs.removeTab(index)
         if widget is not None:
             widget.deleteLater()
@@ -1004,6 +1097,9 @@ class BrowserWindow(QMainWindow):
             self.tabs.setCurrentIndex(idx)
 
     def _on_current_tab_changed(self, _index: int) -> None:
+        self._active_pane = "main"
+        if hasattr(self, "split_panel"):
+            self.split_panel.setProperty("activePane", False)
         view = self.current_view()
         if view is not None:
             self._sync_omnibox_and_security(view.url())
@@ -1029,37 +1125,44 @@ class BrowserWindow(QMainWindow):
             self.tabs.setTabIcon(index, icon)
 
     def _on_url_changed(self, view: BrowserView, qurl: QUrl) -> None:
-        if view is self.current_view():
+        if qurl.scheme().lower() in ("http", "https", "ftp", "file"):
+            view._ark_start_page = False
+        if view is self.current_view() and self._active_pane == "main":
             self._sync_omnibox_and_security(qurl)
             self._update_bookmark_star()
 
     def _on_load_started(self, view: BrowserView) -> None:
         view.setProperty("ark_loading", True)
-        if view is self.current_view():
+        if view is self.active_view():
             self.reload_action.setIcon(self._icon_stop)
             self.reload_action.setToolTip("Stop")
             self.load_progress.setValue(8)
             self.load_progress.show()
 
     def _on_load_progress(self, view: BrowserView, pct: int) -> None:
-        if view is self.current_view():
+        if view is self.active_view():
             self.load_progress.setValue(max(8, pct))
             if pct >= 100:
                 self.load_progress.hide()
 
     def _on_load_finished(self, view: BrowserView, _ok: bool) -> None:
         view.setProperty("ark_loading", False)
-        if view is self.current_view():
+        if view is self.active_view():
             self.reload_action.setIcon(self._icon_reload)
             self.reload_action.setToolTip("Reload (Ctrl+R)")
             self.load_progress.hide()
             self._refresh_stats_ui()
 
-    def _sync_omnibox_and_security(self, qurl: QUrl) -> None:
-        if qurl.scheme() == "arkbrowse":
-            self.omnibox.setText("")
-        else:
-            self.omnibox.setText(qurl.toString())
+    def _sync_omnibox_and_security(self, qurl: QUrl, force: bool = False) -> None:
+        text = "" if qurl.scheme() == "arkbrowse" else qurl.toString()
+        # Never clobber what the user is typing on a redirect/url change.
+        user_editing = (
+            self.omnibox.hasFocus()
+            and self.omnibox.text() != self._omnibox_last_synced
+        )
+        if force or not user_editing:
+            self.omnibox.setText(text)
+            self._omnibox_last_synced = text
         self._update_security_icon(qurl)
 
     def _update_security_icon(self, qurl: QUrl) -> None:
@@ -1074,7 +1177,7 @@ class BrowserWindow(QMainWindow):
             self.security_icon.setToolTip("Not secure (HTTP)")
 
     def _update_bookmark_star(self) -> None:
-        view = self.current_view()
+        view = self.active_view()
         if view is None or not hasattr(self, "_icon_star"):
             return
         url_str = view.url().toString()
@@ -1082,19 +1185,25 @@ class BrowserWindow(QMainWindow):
         self.bookmark_action.setIcon(self._icon_star_filled if is_bm else self._icon_star)
 
     def _toggle_current_bookmark(self) -> None:
-        view = self.current_view()
+        view = self.active_view()
         if view is None:
             return
+        if self.incognito:
+            self.show_toast("Bookmarks are not saved in Incognito")
+            return
         url_str = view.url().toString()
-        if not url_str or url_str.startswith("arkbrowse://"):
+        if not validate_stored_url(url_str):
+            self.show_toast("This page cannot be bookmarked")
             return
         self.settings_manager.toggle_bookmark(view.title() or url_str, url_str)
+        if self.settings_manager.last_error:
+            self.show_toast(self.settings_manager.last_error)
         self._update_bookmark_star()
         if self._sidebar_open and self._sidebar_tab == "bookmarks":
             self._populate_sidebar()
 
     def _adjust_zoom(self, delta: float) -> None:
-        view = self.current_view()
+        view = self.active_view()
         if view is None:
             return
         new_zoom = max(0.3, min(3.0, round(view.zoomFactor() + delta, 2)))
@@ -1102,7 +1211,7 @@ class BrowserWindow(QMainWindow):
         self._update_zoom_badge(view)
 
     def _reset_zoom(self) -> None:
-        view = self.current_view()
+        view = self.active_view()
         if view is None:
             return
         view.setZoomFactor(1.0)
@@ -1127,7 +1236,7 @@ class BrowserWindow(QMainWindow):
         text = self.omnibox.text().strip()
         if not text:
             return
-        view = self.current_view() or self.add_tab(focus=True)
+        view = self.active_view() or self.add_tab(focus=True)
         if text in (NEW_TAB_URL, "arkbrowse:newtab"):
             self._show_start_page(view)
             return
@@ -1137,7 +1246,7 @@ class BrowserWindow(QMainWindow):
             view.setUrl(target)
 
     def _reload_current(self) -> None:
-        view = self.current_view()
+        view = self.active_view()
         if view is None:
             return
         if bool(view.property("ark_loading")):
@@ -1146,14 +1255,22 @@ class BrowserWindow(QMainWindow):
             view.reload()
 
     def _go_home(self) -> None:
-        view = self.current_view() or self.add_tab(focus=True)
+        view = self.active_view() or self.add_tab(focus=True)
         homepage = self.settings_manager.get("homepage_url")
-        if homepage in (NEW_TAB_URL, "arkbrowse:newtab", "", None):
+        if homepage in (NEW_TAB_URL, "arkbrowse:newtab", "", None) or not validate_stored_url(
+            homepage, allow_new_tab=True
+        ):
             self._show_start_page(view)
         else:
-            view.setUrl(QUrl(homepage))
+            target = self.prepare_http_navigation(QUrl(homepage))
+            if target is not None:
+                view.setUrl(target)
 
     def _focus_omnibox(self) -> None:
+        if self._active_pane == "split" and not self.split_panel.isHidden():
+            self.split_omnibox.setFocus()
+            self.split_omnibox.selectAll()
+            return
         self.omnibox.setFocus()
         self.omnibox.selectAll()
 
@@ -1217,13 +1334,13 @@ class BrowserWindow(QMainWindow):
 
         self._update_bookmark_star()
 
-        view = self.current_view()
+        view = self.active_view()
         if view is not None:
             self._update_security_icon(view.url())
             self._update_reload_action(view)
 
     def _update_reload_action(self, view: BrowserView | None = None) -> None:
-        view = view or self.current_view()
+        view = view or self.active_view()
         if view is not None and bool(view.property("ark_loading")):
             self.reload_action.setIcon(self._icon_stop)
             self.reload_action.setToolTip("Stop")
@@ -1239,7 +1356,7 @@ class BrowserWindow(QMainWindow):
         app = QApplication.instance()
         for widget in app.topLevelWidgets():
             if isinstance(widget, BrowserWindow):
-                apply_profile_settings(widget.profile, widget.settings_manager)
+                apply_profile_settings(widget.profile, widget.settings_manager, incognito=widget.incognito)
                 widget.apply_theme()
 
     def _open_incognito_window(self, url: QUrl | None = None) -> None:
@@ -1249,31 +1366,47 @@ class BrowserWindow(QMainWindow):
         window.show()
 
     def _open_new_window(self) -> None:
-        window = BrowserWindow(
-            self.settings_manager,
-            incognito=False,
-            profile=self.profile,
-            session_policy=self.session_policy,
-        )
+        if self.incognito:
+            # A normal window must get the shared normal profile/policy,
+            # never this incognito window's profile or session policy.
+            window = BrowserWindow(self.settings_manager, incognito=False)
+        else:
+            window = BrowserWindow(
+                self.settings_manager,
+                incognito=False,
+                profile=self.profile,
+                session_policy=self.session_policy,
+            )
         app = QApplication.instance()
         app.arkbrowse_windows.append(window)
         window.show()
 
-    def prepare_http_navigation(self, url: QUrl) -> QUrl | None:
+    def prepare_http_navigation(
+        self, url: QUrl, form_submitted: bool = False
+    ) -> QUrl | None:
+        """Gate a main-frame http:// navigation.
+
+        Local/LAN hosts and session-approved hosts pass. Otherwise the
+        user chooses HTTPS (GET only, standard port only — upgrading a
+        form submission would drop its data, and upgrading a custom
+        port usually breaks the service), continue over HTTP for this
+        session, or cancel.
+        """
         if (
             url.scheme().lower() != "http"
             or not url.host()
-            or self.interceptor._is_local_host(url.host())
+            or is_local_or_lan_host(url.host())
             or self.session_policy.allows_http(url)
         ):
             return url
 
+        can_upgrade = not form_submitted and url.port() in (-1, 80)
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Insecure HTTP connection")
         box.setText("This website is using an unencrypted HTTP connection.")
 
-        if self.settings_manager.get("force_https_enabled"):
+        if self.settings_manager.get("force_https_enabled") and can_upgrade:
             box.setInformativeText(
                 "HTTPS is safer. Use HTTPS if the site supports it, or continue "
                 "over HTTP only if you trust this site."
@@ -1286,16 +1419,33 @@ class BrowserWindow(QMainWindow):
             if box.clickedButton() is use_https:
                 upgraded = QUrl(url)
                 upgraded.setScheme("https")
+                if upgraded.port() == 80:
+                    upgraded.setPort(-1)
+                self.session_policy.record_https_upgrade()
                 return upgraded
             if box.clickedButton() is continue_http:
                 self.session_policy.allow_http(url)
                 return url
             return None
 
-        box.setInformativeText(
-            "This connection is not secure. Continue only if you understand "
-            "that traffic can be intercepted."
-        )
+        if form_submitted:
+            box.setInformativeText(
+                "You are about to submit a form over HTTP, so the data would "
+                "be sent unencrypted. arkBrowse will not silently re-send it "
+                "over HTTPS because that would lose the form data. Continue "
+                "only if you trust this site."
+            )
+        elif url.port() not in (-1, 80):
+            box.setInformativeText(
+                f"This site uses custom port {url.port()}, so arkBrowse will "
+                "not guess an HTTPS address for it. Continue over HTTP only "
+                "if you trust this site."
+            )
+        else:
+            box.setInformativeText(
+                "This connection is not secure. Continue only if you understand "
+                "that traffic can be intercepted."
+            )
         continue_http = box.addButton("Continue over HTTP", QMessageBox.ButtonRole.DestructiveRole)
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(box.buttons()[-1])

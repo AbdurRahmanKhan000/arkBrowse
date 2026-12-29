@@ -14,6 +14,7 @@ from .config import (
     THEME_PALETTES,
     settings_file_path,
 )
+from .urltools import validate_stored_url
 
 
 class SettingsManager:
@@ -23,17 +24,14 @@ class SettingsManager:
         self._explicit_path = path is not None
         self.path = path or settings_file_path()
         self.data: dict = copy.deepcopy(DEFAULT_SETTINGS)
+        self.last_error: str | None = None
         self.load()
 
     def load(self) -> None:
+        # Only the per-user settings file is read. A settings.json beside
+        # the app/repo is never migrated: a fresh install must start from
+        # the coded defaults (Obsidian Dark), not the developer's settings.
         source_path = self.path
-        if not os.path.exists(source_path) and not self._explicit_path:
-            legacy_path = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                "settings.json",
-            )
-            if legacy_path != self.path and os.path.exists(legacy_path):
-                source_path = legacy_path
         if not os.path.exists(source_path):
             return
         try:
@@ -44,13 +42,12 @@ class SettingsManager:
                     value = loaded.get(key, copy.deepcopy(default_value))
                     if self._valid_value(key, value):
                         self.data[key] = value
-                if source_path != self.path:
-                    self.save()
         except (json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
-            print(f"[arkBrowse] settings.json could not be read ({exc}); using defaults.")
+            self.last_error = f"Settings could not be read ({exc}); using defaults."
             self.data = copy.deepcopy(DEFAULT_SETTINGS)
 
-    def save(self) -> None:
+    def save(self) -> bool:
+        """Persist settings atomically. Returns True on success."""
         try:
             directory = os.path.dirname(os.path.abspath(self.path))
             os.makedirs(directory, exist_ok=True)
@@ -73,8 +70,11 @@ class SettingsManager:
             finally:
                 if os.path.exists(temporary_path):
                     os.unlink(temporary_path)
+            self.last_error = None
+            return True
         except OSError as exc:
-            print(f"[arkBrowse] settings.json could not be written ({exc}).")
+            self.last_error = f"Settings could not be saved: {exc}"
+            return False
 
     def get(self, key: str):
         val = self.data.get(key)
@@ -82,9 +82,11 @@ class SettingsManager:
             return copy.deepcopy(DEFAULT_SETTINGS.get(key))
         return val
 
-    def set(self, key: str, value) -> None:
+    def set(self, key: str, value) -> bool:
         if key in DEFAULT_SETTINGS and self._valid_value(key, value):
             self.data[key] = value
+            return True
+        return False
 
     def get_bookmarks(self) -> list[dict]:
         bms = self.get("bookmarks")
@@ -96,7 +98,7 @@ class SettingsManager:
 
     def toggle_bookmark(self, title: str, url: str) -> bool:
         """Add or remove a bookmark. Returns True if bookmarked after toggle."""
-        if not url or url.startswith("arkbrowse://"):
+        if not validate_stored_url(url):
             return False
         norm = url.rstrip("/")
         bms = self.get_bookmarks()
@@ -110,11 +112,11 @@ class SettingsManager:
         self.save()
         return True
 
-    def remove_bookmark(self, url: str) -> None:
+    def remove_bookmark(self, url: str) -> bool:
         norm = url.rstrip("/")
         bms = [b for b in self.get_bookmarks() if b.get("url", "").rstrip("/") != norm]
         self.set("bookmarks", bms)
-        self.save()
+        return self.save()
 
     @staticmethod
     def _valid_value(key: str, value) -> bool:
@@ -129,13 +131,20 @@ class SettingsManager:
             return isinstance(value, str) and value in THEME_PALETTES
         if key == "default_search_engine":
             return isinstance(value, str) and value in SEARCH_ENGINES
-        if key in ("homepage_url", "accept_language"):
-            return isinstance(value, str) and len(value) <= 4096
+        if key == "homepage_url":
+            return isinstance(value, str) and validate_stored_url(value, allow_new_tab=True)
+        if key == "accept_language":
+            return (
+                isinstance(value, str)
+                and len(value) <= 128
+                and all(ch.isalnum() or ch in "-,.;= " for ch in value)
+            )
         if key == "bookmarks":
             return isinstance(value, list) and all(
                 isinstance(item, dict)
                 and isinstance(item.get("title"), str)
-                and isinstance(item.get("url"), str)
+                and len(item.get("title", "")) <= 200
+                and validate_stored_url(item.get("url", ""))
                 for item in value
             )
         return True

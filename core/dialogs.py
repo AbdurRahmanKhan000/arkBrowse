@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QVBoxLayout,
 )
 
@@ -20,6 +21,7 @@ from .config import (
     THEME_PALETTES,
 )
 from .settings import SettingsManager
+from .urltools import classify_omnibox_text, validate_stored_url
 
 
 class SettingsDialog(QDialog):
@@ -74,11 +76,11 @@ class SettingsDialog(QDialog):
 
         layout.addLayout(form2)
 
-        security_title = QLabel("Security & Privacy")
+        security_title = QLabel("Security && Privacy")
         security_title.setObjectName("SectionTitle")
         layout.addWidget(security_title)
 
-        self.adblock_check = QCheckBox("Block ads & known trackers")
+        self.adblock_check = QCheckBox("Block ads && known trackers")
         self.adblock_check.setChecked(bool(settings_manager.get("adblock_enabled")))
         layout.addWidget(self.adblock_check)
 
@@ -86,7 +88,7 @@ class SettingsDialog(QDialog):
         self.https_check.setChecked(bool(settings_manager.get("force_https_enabled")))
         layout.addWidget(self.https_check)
 
-        privacy_title = QLabel("Privacy & compatibility")
+        privacy_title = QLabel("Privacy && compatibility")
         privacy_title.setObjectName("SectionTitle")
         layout.addWidget(privacy_title)
 
@@ -101,8 +103,10 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.autoplay_check)
 
         privacy_note = QLabel(
-            "Browsing history, cookies, cache, downloads, and form data are "
-            "kept in memory only and are discarded when arkBrowse closes."
+            "Browsing history, cookies, cache, and form data are kept in "
+            "memory only and discarded when arkBrowse closes. Files you "
+            "download are saved where you choose; the downloads list "
+            "itself is memory-only."
         )
         privacy_note.setWordWrap(True)
         privacy_note.setObjectName("HintLabel")
@@ -124,8 +128,17 @@ class SettingsDialog(QDialog):
             homepage = self.homepage_edit.text().strip()
             if not homepage:
                 homepage = NEW_TAB_URL
-            elif not homepage.startswith(("http://", "https://")):
-                homepage = "https://" + homepage
+            else:
+                classified = classify_omnibox_text(homepage)
+                if classified is None or not validate_stored_url(classified):
+                    QMessageBox.warning(
+                        self,
+                        "Invalid homepage",
+                        "Enter a valid http:// or https:// address, "
+                        "for example https://example.com or http://localhost:8000.",
+                    )
+                    return
+                homepage = classified
 
         self.settings_manager.set("theme_name", self.theme_combo.currentText())
         self.settings_manager.set("homepage_url", homepage)
@@ -136,7 +149,14 @@ class SettingsDialog(QDialog):
         self.settings_manager.set(
             "autoplay_requires_user_gesture", self.autoplay_check.isChecked()
         )
-        self.settings_manager.save()
+        if not self.settings_manager.save():
+            QMessageBox.critical(
+                self,
+                "Settings not saved",
+                self.settings_manager.last_error
+                or "arkBrowse could not save your settings.",
+            )
+            return
 
         self.on_apply()
         self.accept()

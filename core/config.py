@@ -114,13 +114,28 @@ INCOGNITO_ACCENT = "#8B5CF6"
 
 
 def resource_path(relative_path: str) -> str:
-    """Resolve a bundled resource whether running from source or PyInstaller bundle."""
+    """Resolve a bundled resource in source, portable, or frozen layouts.
+
+    Portable package layout: arkBrowse.exe at the root, app code under
+    ``app/`` (so this file is app/core/config.py and the app root is its
+    parent's parent), resources beside the app code. Settings never live
+    here; they go to the per-user path from settings_file_path().
+    """
     root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    direct = os.path.join(root_dir, relative_path)
-    if os.path.exists(direct):
-        return direct
-    base_path = getattr(sys, "_MEIPASS", root_dir)
-    return os.path.join(base_path, relative_path)
+    exe_dir = os.path.dirname(os.path.abspath(sys.executable)) if sys.executable else root_dir
+    candidates = [
+        os.environ.get("ARKBROWSE_HOME", ""),
+        root_dir,
+        os.path.join(exe_dir, "app"),
+        exe_dir,
+        getattr(sys, "_MEIPASS", ""),
+    ]
+    for base in candidates:
+        if base:
+            candidate = os.path.join(base, relative_path)
+            if os.path.exists(candidate):
+                return candidate
+    return os.path.join(root_dir, relative_path)
 
 
 def settings_file_path() -> str:

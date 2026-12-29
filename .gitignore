@@ -6,3 +6,9 @@ build/
 dist/
 *.spec
 *.log
+# Personal / generated files must never be committed
+settings.json
+*.lnk
+# Portable package build output (binary ZIP is delivered, not committed)
+package-build/
+*.zip

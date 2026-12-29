@@ -18,7 +18,12 @@ from PyQt6.QtWebEngineCore import (
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
     QApplication,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
     QMenu,
     QMessageBox,
 )
@@ -37,16 +42,33 @@ from .startpage import build_navigation_url, parse_search_pseudo_url
 from .styles import make_svg_icon
 
 
-def _notify_downloads_changed() -> None:
+def downloads_list(incognito: bool) -> list:
+    """Session download records, strictly separated by profile type.
+
+    Incognito downloads must never appear in a normal window (and vice
+    versa), so the two lists live under different app attributes.
+    """
+    app = QApplication.instance()
+    if app is None:
+        return []
+    attr = "arkbrowse_downloads_incognito" if incognito else "arkbrowse_downloads"
+    if not hasattr(app, attr):
+        setattr(app, attr, [])
+    return getattr(app, attr)
+
+
+def _notify_downloads_changed(incognito: bool = False) -> None:
     app = QApplication.instance()
     if app is None:
         return
     for win in getattr(app, "arkbrowse_windows", []):
-        if hasattr(win, "refresh_downloads_panel"):
+        if getattr(win, "incognito", False) is incognito and hasattr(
+            win, "refresh_downloads_panel"
+        ):
             win.refresh_downloads_panel()
 
 
-def handle_download_requested(download: QWebEngineDownloadRequest) -> None:
+def handle_download_requested(download: QWebEngineDownloadRequest, incognito: bool = False) -> None:
     """Prompt the user with a native 'Save As' dialog and track download progress."""
     suggested = download.downloadFileName() or "download"
     default_dir = os.path.expanduser("~/Downloads")
@@ -92,8 +114,6 @@ def handle_download_requested(download: QWebEngineDownloadRequest) -> None:
 
     app = QApplication.instance()
     if app is not None:
-        if not hasattr(app, "arkbrowse_downloads"):
-            app.arkbrowse_downloads = []
         record = {
             "filename": filename,
             "path": file_path,
@@ -102,12 +122,12 @@ def handle_download_requested(download: QWebEngineDownloadRequest) -> None:
             "total": download.totalBytes(),
             "state": "In Progress",
         }
-        app.arkbrowse_downloads.insert(0, record)
+        downloads_list(incognito).insert(0, record)
 
         def _on_progress():
             record["received"] = download.receivedBytes()
             record["total"] = download.totalBytes()
-            _notify_downloads_changed()
+            _notify_downloads_changed(incognito)
 
         def _on_state():
             st = download.state()
@@ -120,16 +140,16 @@ def handle_download_requested(download: QWebEngineDownloadRequest) -> None:
                 record["state"] = "Interrupted"
             record["received"] = download.receivedBytes()
             record["total"] = download.totalBytes()
-            _notify_downloads_changed()
+            _notify_downloads_changed(incognito)
 
         download.receivedBytesChanged.connect(_on_progress)
         download.stateChanged.connect(_on_state)
-        _notify_downloads_changed()
+        _notify_downloads_changed(incognito)
 
     download.accept()
 
 
-def apply_profile_settings(profile: QWebEngineProfile, settings_manager: SettingsManager) -> None:
+def apply_profile_settings(profile: QWebEngineProfile, settings_manager: SettingsManager, incognito: bool = False) -> None:
     """Apply fast, privacy-first, LTR-safe WebEngine defaults to a profile."""
     try:
         profile.setPersistentCookiesPolicy(
@@ -158,10 +178,19 @@ def apply_profile_settings(profile: QWebEngineProfile, settings_manager: Setting
         bool(settings_manager.get("autoplay_requires_user_gesture")),
     )
     web_settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+    web_settings.setAttribute(
+        QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
+    )
+    web_settings.setAttribute(
+        QWebEngineSettings.WebAttribute.ScreenCaptureEnabled, True
+    )
 
     if not getattr(profile, "_download_connected", False):
-        profile.downloadRequested.connect(handle_download_requested)
+        profile.downloadRequested.connect(
+            lambda download, inc=incognito: handle_download_requested(download, inc)
+        )
         profile._download_connected = True
+        profile._download_incognito = incognito
 
 
 def shared_browser_session(settings_manager: SettingsManager):
@@ -186,21 +215,180 @@ def shared_browser_session(settings_manager: SettingsManager):
     return profile, policy
 
 
+_FEATURE_LABELS = {
+    "Notifications": "send notifications",
+    "Geolocation": "know your location",
+    "MediaAudioCapture": "use your microphone",
+    "MediaVideoCapture": "use your camera",
+    "MediaAudioVideoCapture": "use your camera and microphone",
+    "MouseLock": "lock your mouse pointer",
+    "DesktopVideoCapture": "capture your screen",
+    "DesktopAudioVideoCapture": "capture your screen and audio",
+    "ClipboardReadWrite": "read and write your clipboard",
+    "LocalFontsAccess": "access your local fonts",
+}
+
+
 class ArkWebEnginePage(QWebEnginePage):
-    """Custom page for navigation interception, certificate errors, and search handling."""
+    """Custom page: navigation gating, permissions, auth, fullscreen, certs.
+
+    Permission model (Phase 1): default-deny. Every feature request from
+    an http/https origin prompts the user (Allow once / Block); the
+    decision is remembered per-origin in the session policy (memory
+    only). Normal windows share one policy, incognito windows have their
+    own, so decisions never cross the incognito boundary. Non-web
+    origins are denied without a prompt. Nothing is granted silently.
+    """
 
     def __init__(self, window, profile: QWebEngineProfile, parent=None):
         super().__init__(profile, parent)
         self._window = window
+        self.featurePermissionRequested.connect(self._on_feature_permission)
+        self.fullScreenRequested.connect(self._on_fullscreen_requested)
+        self.authenticationRequired.connect(self._on_authentication_required)
+        self.proxyAuthenticationRequired.connect(
+            lambda _url, authenticator, _proxy: self._prompt_credentials(
+                "Proxy sign-in", authenticator
+            )
+        )
 
-    def acceptNavigationRequest(self, url: QUrl, _nav_type, is_main_frame: bool) -> bool:  # noqa: N802
+    # -- permissions -------------------------------------------------------
+    def _on_feature_permission(self, origin: QUrl, feature) -> None:
+        feature_name = getattr(feature, "name", str(feature))
+        policy = self._window.session_policy
+        if origin.scheme().lower() not in ("http", "https") or not origin.host():
+            self.setFeaturePermission(
+                origin, feature, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser
+            )
+            return
+        remembered = policy.permission_decision(origin, feature_name)
+        if remembered is not None:
+            self.setFeaturePermission(
+                origin,
+                feature,
+                QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
+                if remembered
+                else QWebEnginePage.PermissionPolicy.PermissionDeniedByUser,
+            )
+            return
+        label = _FEATURE_LABELS.get(feature_name, feature_name)
+        box = QMessageBox(self._window)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Permission request")
+        box.setText(f"{origin.host()} wants to {label}.")
+        box.setInformativeText(
+            "arkBrowse blocks this unless you allow it. Your choice is "
+            "remembered for this site only until arkBrowse closes"
+            + (" (incognito choices are never shared)." if self._window.incognito else ".")
+        )
+        allow = box.addButton("Allow once", QMessageBox.ButtonRole.AcceptRole)
+        block = box.addButton("Block", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(block)
+        box.exec()
+        granted = box.clickedButton() is allow
+        policy.remember_permission(origin, feature_name, granted)
+        self.setFeaturePermission(
+            origin,
+            feature,
+            QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
+            if granted
+            else QWebEnginePage.PermissionPolicy.PermissionDeniedByUser,
+        )
+
+    def _on_fullscreen_requested(self, request) -> None:
+        # Fullscreen is a user-gesture UI state, not a data permission;
+        # accept and mirror it on the window so Esc/exit works.
+        request.accept()
+        if request.toggleOn():
+            self._window.showFullScreen()
+        else:
+            self._window.showNormal()
+
+    def _prompt_credentials(self, title: str, authenticator) -> None:
+        dialog = QDialog(self._window)
+        dialog.setWindowTitle(title)
+        layout = QFormLayout(dialog)
+        layout.addRow(QLabel("The site is asking you to sign in."))
+        user_edit = QLineEdit()
+        pass_edit = QLineEdit()
+        pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        layout.addRow("Username:", user_edit)
+        layout.addRow("Password:", pass_edit)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addRow(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            authenticator.setUser(user_edit.text())
+            authenticator.setPassword(pass_edit.text())
+        else:
+            authenticator.setUser("")
+            authenticator.setPassword("")
+
+    def _on_authentication_required(self, url: QUrl, authenticator) -> None:
+        self._prompt_credentials(f"Sign in to {url.host()}", authenticator)
+
+    # -- navigation ---------------------------------------------------------
+    def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame: bool) -> bool:  # noqa: N802
+        if not is_main_frame:
+            return True
+        scheme = url.scheme().lower()
         engine = self._window.settings_manager.get("default_search_engine")
-        target = parse_search_pseudo_url(url, engine)
-        if is_main_frame and target is not None:
-            QTimer.singleShot(0, lambda p=self, t=target: p.setUrl(t))
+
+        if scheme == "arkbrowse":
+            if url.host() == "newtab":
+                return True  # the start page itself (setHtml base URL)
+            # Search bridge: only the arkBrowse start page itself may use
+            # it. A web page navigating to arkbrowse://search is blocked.
+            # (setHtml pages report an empty url(), so the view carries an
+            # explicit start-page flag set by BrowserWindow._show_start_page.)
+            view = self.parent()
+            on_start_page = bool(getattr(view, "_ark_start_page", False)) or (
+                self.url().scheme().lower() == "arkbrowse"
+            )
+            if not on_start_page:
+                return False
+            target = parse_search_pseudo_url(url, engine)
+            if target is not None:
+                QTimer.singleShot(0, lambda p=self, t=target: p.setUrl(t))
             return False
-        if is_main_frame and url.scheme().lower() == "http":
-            target = self._window.prepare_http_navigation(url)
+
+        if scheme == "view-source":
+            inner = QUrl(url.toString()[len("view-source:"):])
+            if inner.scheme().lower() not in ("http", "https"):
+                return False
+            if inner.scheme().lower() == "http":
+                target = self._window.prepare_http_navigation(inner)
+                if target is None:
+                    return False
+                if target.toString() != inner.toString():
+                    QTimer.singleShot(
+                        0,
+                        lambda p=self, t=target: p.setUrl(QUrl("view-source:" + t.toString())),
+                    )
+                    return False
+            return True
+
+        typed = nav_type == QWebEnginePage.NavigationType.NavigationTypeTyped
+        if scheme == "data" and typed and getattr(self.parent(), "_ark_start_page", False):
+            return True  # internal setHtml() start-page load
+        if scheme in ("javascript", "data", "blob", "about", "chrome", "devtools"):
+            # Never let a page (or a pasted link) run these top-level.
+            return False
+        if scheme == "file" and not typed:
+            return False
+        if scheme not in ("http", "https", "ftp", "file"):
+            return False
+
+        if scheme == "http":
+            form_submitted = (
+                nav_type == QWebEnginePage.NavigationType.NavigationTypeFormSubmitted
+            )
+            target = self._window.prepare_http_navigation(
+                url, form_submitted=form_submitted
+            )
             if target is None:
                 return False
             if target.toString() != url.toString():
@@ -236,10 +424,21 @@ class BrowserView(QWebEngineView):
     def __init__(self, window, profile: QWebEngineProfile, parent=None):
         super().__init__(parent)
         self._window = window
+        self._ark_start_page = False
         self.setPage(ArkWebEnginePage(window, profile, self))
 
     def createWindow(self, _type):  # noqa: N802
         return self._window.add_tab(focus=True)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        super().focusInEvent(event)
+        if hasattr(self._window, "_note_view_focused"):
+            self._window._note_view_focused(self)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        super().mousePressEvent(event)
+        if hasattr(self._window, "_note_view_focused"):
+            self._window._note_view_focused(self)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
         """Display a context-aware, sleek menu tailored for everyday and technical users."""

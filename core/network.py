@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import ipaddress
 import re
 from collections import deque
 from PyQt6.QtCore import QUrl
-from PyQt6.QtWebEngineCore import QWebEngineUrlRequestInterceptor
+from PyQt6.QtWebEngineCore import (
+    QWebEngineUrlRequestInfo,
+    QWebEngineUrlRequestInterceptor,
+)
 
 from .config import resource_path
 from .settings import SettingsManager
+from .urltools import is_local_or_lan_host, origin_key
 
 FALLBACK_BLOCKED_DOMAINS = [
     "doubleclick.net",
@@ -96,6 +99,19 @@ class BrowserSessionPolicy:
         self.blocked_count: int = 0
         self.https_upgraded_count: int = 0
         self.recent_blocked: deque[str] = deque(maxlen=40)
+        # (origin, feature-name) -> granted; memory only, never persisted.
+        # Normal windows share one policy; each incognito window gets its
+        # own, so incognito permission decisions never leak either way.
+        self.permission_decisions: dict[tuple[str, str], bool] = {}
+        self.last_interceptor_error: str | None = None
+
+    def permission_decision(self, url: QUrl, feature_name: str) -> bool | None:
+        return self.permission_decisions.get((origin_key(url.toString()), feature_name))
+
+    def remember_permission(self, url: QUrl, feature_name: str, granted: bool) -> None:
+        key = origin_key(url.toString())
+        if key:
+            self.permission_decisions[(key, feature_name)] = granted
 
     @staticmethod
     def _key(url: QUrl) -> str:
@@ -144,21 +160,21 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
 
     @staticmethod
     def _is_local_host(host: str) -> bool:
-        host = host.lower()
-        if host in ("localhost", "0.0.0.0") or host.endswith(".localhost"):
-            return True
-        try:
-            return ipaddress.ip_address(host).is_loopback
-        except ValueError:
-            return False
+        return is_local_or_lan_host(host)
 
     @staticmethod
     def _is_main_frame(info) -> bool:
+        return (
+            info.resourceType()
+            == QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMainFrame
+        )
+
+    @staticmethod
+    def _request_method(info) -> str:
         try:
-            resource_type = info.resourceType()
-            return getattr(resource_type, "name", "") == "ResourceTypeMainFrame"
+            return bytes(info.requestMethod()).decode("ascii", "replace").upper()
         except Exception:
-            return False
+            return ""
 
     def interceptRequest(self, info) -> None:  # noqa: N802
         try:
@@ -170,16 +186,25 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
                 info.block(True)
                 return
 
+            # HTTPS upgrade: main-frame GET only. Redirecting a POST would
+            # silently drop its body, and upgrading a custom port
+            # (http://host:8080 -> https://host:8080) usually breaks the
+            # service, so both are left to the navigation warning flow.
             if (
                 self.settings_manager.get("force_https_enabled")
                 and url.scheme() == "http"
+                and host
                 and not self._is_local_host(host)
+                and url.port() in (-1, 80)
                 and self._is_main_frame(info)
+                and self._request_method(info) in ("", "GET")
                 and not self.session_policy.allows_http(url)
             ):
                 self.session_policy.record_https_upgrade()
                 upgraded = QUrl(url)
                 upgraded.setScheme("https")
+                if upgraded.port() == 80:
+                    upgraded.setPort(-1)
                 info.redirect(upgraded)
-        except Exception as exc:
-            print(f"[arkBrowse] AdBlockInterceptor error: {exc}")
+        except Exception as exc:  # never crash the request path
+            self.session_policy.last_interceptor_error = str(exc)

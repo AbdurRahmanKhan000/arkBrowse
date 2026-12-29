@@ -528,6 +528,14 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         background-color: {hover_bg};
     }}
 
+    /* ---- Active pane indication (main tab vs split) ---- */
+    QWidget#SplitPanel[activePane="true"] {{
+        border-left: 2px solid {accent};
+    }}
+    QTabWidget[activePane="false"]::pane {{
+        border-top: 1px solid {palette['border']};
+    }}
+
     /* ---- Split View Secondary Header ---- */
     QFrame#SplitHeader {{
         background-color: {palette['panel']};
