@@ -49,7 +49,7 @@ from .config import (
     THEME_PALETTES,
     resource_path,
 )
-from .blocking import CATEGORY_LABELS, BlockStatsStore, site_key
+from .blocking import CATEGORY_LABELS, BlockStatsStore, is_video_site, site_key
 from .diagnostics import build_diagnostics_html, collect_diagnostics
 from .dialogs import SettingsDialog
 from .network import (
@@ -618,6 +618,12 @@ class BrowserWindow(QMainWindow):
             f"Session total: {self.session_policy.blocked_count} blocked requests"
         )
         self.side_list.addItem(f"HTTPS Upgrades: {self.session_policy.https_upgraded_count}")
+        if host and is_video_site(host):
+            self.side_list.addItem(
+                "Video compatibility: YouTube ad endpoints are allowed "
+                "on this site so playback does not break. Other "
+                "trackers are still blocked."
+            )
         self.side_list.addItem(
             "Blocking: " + ("Off" if not enabled else f"{mode.capitalize()} mode")
             + (f" — paused on {site}" if paused else "")
@@ -1740,6 +1746,15 @@ class BrowserWindow(QMainWindow):
             self.session_policy.allow_http(url)
             return url
         return None
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        # Title-bar theming must run after the native window exists;
+        # applying it before show left a white bar on Windows.
+        theme_name = self.settings_manager.get("theme_name")
+        apply_windows_titlebar_theme(
+            self, dark=(theme_name != "Classic Light")
+        )
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._stats_timer.stop()

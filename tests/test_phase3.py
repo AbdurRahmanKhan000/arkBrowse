@@ -34,6 +34,7 @@ class NeverBlockTests(unittest.TestCase):
         self.engine = BlockingEngine({
             "google.com": "ads", "youtube.com": "ads",
             "gstatic.com": "trackers", "doubleclick.net": "ads",
+            "googlesyndication.com": "ads",
         })
 
     def test_video_and_captcha_hosts_never_blocked(self):
@@ -47,6 +48,18 @@ class NeverBlockTests(unittest.TestCase):
             self.assertIsNone(
                 self.engine.decide(host, "example.com"), host
             )
+
+    def test_youtube_ad_endpoints_allowed_only_on_video_sites(self):
+        # Owner evidence: Strict on YouTube blocked these and the
+        # player errored. Allowed on YouTube, blocked elsewhere,
+        # in both modes.
+        for mode in ("standard", "strict"):
+            for host in ("googleads.g.doubleclick.net",
+                         "tpc.googlesyndication.com"):
+                self.assertIsNone(self.engine.decide(
+                    host, "www.youtube.com", mode=mode), (host, mode))
+                self.assertEqual(self.engine.decide(
+                    host, "news.example.com", mode=mode), "ads")
 
     def test_normal_ads_still_blocked(self):
         self.assertEqual(

@@ -50,6 +50,38 @@ NEVER_BLOCK_SUFFIXES = frozenset({
 })
 
 
+# Video-site compatibility (owner evidence 2026-12-30): on YouTube in
+# Strict mode the shield blocked googleads.g.doubleclick.net x2 and
+# tpc.googlesyndication.com x2 and the player stopped with
+# "Something went wrong. Refresh or try again later." YouTube's player
+# expects its ad/measurement endpoints to answer; blocking them can
+# break playback after the first segment. On video sites only, these
+# ad endpoints are allowed (honestly noted in the shield panel);
+# everywhere else they remain blocked in Standard and Strict.
+VIDEO_SITE_SUFFIXES = frozenset({
+    "youtube.com", "youtube-nocookie.com", "youtu.be",
+    "vimeo.com", "dailymotion.com", "twitch.tv",
+})
+VIDEO_COMPAT_AD_SUFFIXES = frozenset({
+    "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+})
+
+
+def _suffix_match(host: str, suffixes) -> bool:
+    host = normalise_host(host)
+    return any(host == s or host.endswith("." + s) for s in suffixes)
+
+
+def is_video_site(host: str) -> bool:
+    return _suffix_match(host, VIDEO_SITE_SUFFIXES)
+
+
+def is_video_compat_allowed(request_host: str, page_host: str) -> bool:
+    return is_video_site(page_host) and _suffix_match(
+        request_host, VIDEO_COMPAT_AD_SUFFIXES
+    )
+
+
 def is_never_blocked(host: str) -> bool:
     host = normalise_host(host)
     return any(
@@ -229,6 +261,8 @@ class BlockingEngine:
         if not enabled or is_main_frame or not request_host:
             return None
         if is_never_blocked(request_host):
+            return None
+        if is_video_compat_allowed(request_host, page_host):
             return None
         if page_host and site_key(page_host) in allowlisted_sites:
             return None

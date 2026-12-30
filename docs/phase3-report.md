@@ -32,6 +32,18 @@ isolates variables and ships diagnostics instead of guessing.
   Remember-me are the legitimate reducers. Captchas cannot be
   eliminated.
 
+Owner screenshot evidence (2026-12-30, YouTube VUoa94WUtWA, not
+signed in): player error "Something went wrong. Refresh or try
+again later. Learn more"; shield showed Strict mode, 4 blocked on
+page (googleads.g.doubleclick.net x2, tpc.googlesyndication.com
+x2). Fix: video-site compatibility — those ad endpoints are
+allowed on video sites only (shield panel says so honestly),
+still blocked everywhere else in Standard and Strict, with tests.
+Not claimed fixed until he retests the same video on Windows.
+White Windows title bar also addressed: DWM immersive dark (attrs
+20+19) + Win11 caption/text colours, re-applied in showEvent after
+the native window exists; his Windows run verifies.
+
 ## Changes
 
 - Video: plugins on, hardware-decode toggle (default off),

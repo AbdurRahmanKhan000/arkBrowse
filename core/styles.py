@@ -223,10 +223,25 @@ def apply_windows_titlebar_theme(window, dark: bool) -> None:
     try:
         import ctypes
         hwnd = int(window.winId())
-        DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+        if not hwnd:
+            return
+        dwm = ctypes.windll.dwmapi
+        # Immersive dark mode: 20 on current Windows, 19 on older
+        # Windows 10 builds. Try both.
         value = ctypes.c_int(1 if dark else 0)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(value), ctypes.sizeof(value)
+        for attr in (20, 19):
+            dwm.DwmSetWindowAttribute(
+                hwnd, attr, ctypes.byref(value), ctypes.sizeof(value)
+            )
+        # Windows 11 caption/text colours (COLORREF 0x00BBGGRR):
+        # charcoal caption matching Obsidian Dark, near-white text.
+        caption = ctypes.c_uint(0x00141110 if dark else 0x00F7F5F5)
+        text_colour = ctypes.c_uint(0x00F7F5F5 if dark else 0x001F1D1D)
+        dwm.DwmSetWindowAttribute(
+            hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption)
+        )
+        dwm.DwmSetWindowAttribute(
+            hwnd, 36, ctypes.byref(text_colour), ctypes.sizeof(text_colour)
         )
     except Exception as exc:
         print(f"[arkBrowse] Could not set native title bar theme ({exc}); continuing with the default title bar.")
