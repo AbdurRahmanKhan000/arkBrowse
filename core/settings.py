@@ -84,12 +84,22 @@ class SettingsManager:
         val = self.data.get(key)
         if val is None:
             return copy.deepcopy(DEFAULT_SETTINGS.get(key))
-        return val
+        # Deepcopy containers: returning live references let callers
+        # mutate settings past validation and the revision bump the
+        # interceptor cache relies on (Phase 3.3 audit).
+        return copy.deepcopy(val) if isinstance(val, (list, dict)) else val
+
+    def snapshot(self) -> dict:
+        return copy.deepcopy(self.data)
+
+    def restore(self, snapshot: dict) -> None:
+        self.data = copy.deepcopy(snapshot)
+        self.revision += 1
 
     def set(self, key: str, value) -> bool:
         if key in DEFAULT_SETTINGS and self._valid_value(key, value):
             if self.data.get(key) != value:
-                self.data[key] = value
+                self.data[key] = copy.deepcopy(value)
                 self.revision += 1
             return True
         return False
@@ -138,8 +148,12 @@ class SettingsManager:
             sites.remove(key)
         else:
             return True
-        self.set("blocking_allowlist", sorted(sites))
-        return self.save()
+        if not self.set("blocking_allowlist", sorted(set(sites))):
+            self.last_error = f"Could not pause blocking for {key}."
+            return False
+        if not self.save():
+            return False
+        return True
 
     def remove_bookmark(self, url: str) -> bool:
         norm = url.rstrip("/")
@@ -166,11 +180,20 @@ class SettingsManager:
             return (
                 isinstance(value, list)
                 and len(value) <= 500
+                and len(set(value)) == len(value)
                 and all(
                     isinstance(item, str)
+                    and item
                     and item == normalise_host(item)
                     and item == site_key(item)
-                    and "." in item
+                    and (
+                        # hostname labels, or an IP literal
+                        all(
+                            label and all(c.isalnum() or c == "-" for c in label)
+                            for label in item.split(".")
+                        )
+                        or all(c in "0123456789abcdef:" for c in item)
+                    )
                     for item in value
                 )
             )

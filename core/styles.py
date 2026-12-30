@@ -521,6 +521,30 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         background-color: {close_hover_bg};
     }}
 
+    /* DevTools header: our own close X (the frontend X is dead in
+       QtWebEngine — owner report 2026-12-30). */
+    QWidget#DevToolsPanel {{
+        background-color: {palette['panel']};
+        border-top: 1px solid {palette['border']};
+    }}
+    QLabel#DevToolsTitle {{ font-weight: 700; font-size: 9.5pt; }}
+    QPushButton#DevToolsCloseBtn {{
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        color: {palette['text']};
+        font-size: 11pt;
+        padding: 0px;
+    }}
+    QPushButton#DevToolsCloseBtn:hover {{
+        background-color: {close_hover_bg};
+        color: {accent};
+    }}
+    QPushButton#DevToolsCloseBtn:pressed {{
+        background-color: {close_pressed_bg};
+    }}
+    QPushButton#DevToolsCloseBtn:focus {{ border-color: {accent}; }}
+
     QWidget#SplitPanel[activePane="true"] {{
         border-left: 2px solid {accent};
     }}

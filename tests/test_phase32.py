@@ -36,7 +36,7 @@ class VideoCompatPauseTests(unittest.TestCase):
 
     def test_setting_default_on_and_validated(self):
         self.assertTrue(DEFAULT_SETTINGS["video_compatibility_enabled"])
-        self.assertEqual(APP_VERSION, "2.2.0")
+        self.assertEqual(APP_VERSION, "2.2.1")
         with tempfile.TemporaryDirectory() as d:
             sm = SettingsManager(path=os.path.join(d, "s.json"))
             self.assertTrue(sm.get("video_compatibility_enabled"))

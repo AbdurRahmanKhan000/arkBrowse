@@ -199,7 +199,7 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
             url = info.requestUrl()
             host = url.host()
 
-            if host and url.scheme() in ("http", "https"):
+            if host and url.scheme() in ("http", "https", "ws", "wss"):
                 first_party = QUrl()
                 try:
                     first_party = info.firstPartyUrl()

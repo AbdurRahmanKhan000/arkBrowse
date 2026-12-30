@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QIcon, QPainter, QPainterPath, QPixmap
+from PyQt6.QtCore import QCoreApplication, QEvent, QPointF, Qt, QTimer
+from PyQt6.QtGui import QIcon, QPainter, QPainterPath, QPixmap, QWheelEvent
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -51,8 +51,68 @@ def _card(title: str) -> tuple[QFrame, QVBoxLayout]:
     return frame, layout
 
 
+def _forward_wheel_to_scroll_area(widget, event) -> None:
+    """Send a wheel event to the enclosing scroll area's viewport.
+
+    Owner report 2026-12-30: scrolling Settings with the cursor over
+    a card changed the option under the cursor instead of scrolling.
+    Explicit forwarding (not just ignore()) so it works regardless
+    of Qt's propagation path; keyboard control is unaffected.
+    """
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QScrollArea):
+            viewport = parent.viewport()
+            # Rebuild the event in viewport coordinates: forwarding
+            # the original (widget-local position) is dropped by
+            # some scroll-area children.
+            forwarded = QWheelEvent(
+                QPointF(viewport.rect().center()),
+                event.globalPosition(),
+                event.pixelDelta(),
+                event.angleDelta(),
+                event.buttons(),
+                event.modifiers(),
+                event.phase(),
+                event.inverted(),
+            )
+            QCoreApplication.sendEvent(viewport, forwarded)
+            event.accept()
+            return
+        parent = parent.parentWidget()
+    event.ignore()
+
+
+class _WheelSafeComboBox(QComboBox):
+    """Combo that never changes value on mouse wheel."""
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        _forward_wheel_to_scroll_area(self, event)
+
+
+class _WheelSafeListWidget(QListWidget):
+    """List that forwards wheel to the Settings page scroll.
+
+    Wheel events land on the list's viewport child, not the list
+    itself, so filter the viewport too.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.viewport().installEventFilter(self)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        _forward_wheel_to_scroll_area(self, event)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt API)
+        if obj is self.viewport() and event.type() == QEvent.Type.Wheel:
+            _forward_wheel_to_scroll_area(self, event)
+            return True
+        return super().eventFilter(obj, event)
+
+
 class SettingsDialog(QDialog):
-    def __init__(self, settings_manager: SettingsManager, on_apply, parent=None, on_clear_data=None, on_diagnostics=None, active_state=None):
+    def __init__(self, settings_manager: SettingsManager, on_apply, parent=None, on_clear_data=None, on_diagnostics=None, active_state=None, incognito=False):
         super().__init__(parent)
         self.settings_manager = settings_manager
         self.on_apply = on_apply
@@ -62,6 +122,7 @@ class SettingsDialog(QDialog):
         # restart-only settings can say "saved, restart to apply"
         # instead of looking already active.
         self.active_state = dict(active_state or {})
+        self.incognito = incognito
         self._initial_remember = bool(settings_manager.get("remember_me_enabled"))
         self._initial_hardware = bool(settings_manager.get("hardware_video_acceleration"))
 
@@ -71,8 +132,7 @@ class SettingsDialog(QDialog):
         icon_path = resource_path("icon_512.png")
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
-        theme_name = settings_manager.get("theme_name")
-        apply_windows_titlebar_theme(self, dark=(theme_name != "Classic Light"))
+        apply_windows_titlebar_theme(self, dark=True)  # all themes are dark
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(22, 20, 22, 18)
@@ -131,7 +191,7 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
         form.setSpacing(10)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.theme_combo = QComboBox()
+        self.theme_combo = _WheelSafeComboBox()
         self.theme_combo.addItems(list(THEME_PALETTES.keys()))
         self.theme_combo.setCurrentText(settings_manager.get("theme_name"))
         form.addRow("Colour theme", self.theme_combo)
@@ -153,7 +213,7 @@ class SettingsDialog(QDialog):
         self.homepage_edit.setEnabled(not homepage_is_startpage)
         self.startpage_check.toggled.connect(lambda checked: self.homepage_edit.setEnabled(not checked))
         form2.addRow("Custom homepage", self.homepage_edit)
-        self.search_combo = QComboBox()
+        self.search_combo = _WheelSafeComboBox()
         self.search_combo.addItems(list(SEARCH_ENGINES.keys()))
         self.search_combo.setCurrentText(settings_manager.get("default_search_engine"))
         form2.addRow("Search engine", self.search_combo)
@@ -167,7 +227,7 @@ class SettingsDialog(QDialog):
         card_layout.addWidget(self.adblock_check)
         mode_form = QFormLayout()
         mode_form.setSpacing(10)
-        self.blocking_mode_combo = QComboBox()
+        self.blocking_mode_combo = _WheelSafeComboBox()
         self.blocking_mode_combo.addItem("Standard — ads and trackers", "standard")
         self.blocking_mode_combo.addItem(
             "Strict — also social widgets, chat and consent tools", "strict"
@@ -210,7 +270,7 @@ class SettingsDialog(QDialog):
         allowlist_label.setWordWrap(True)
         allowlist_label.setObjectName("HintLabel")
         card_layout.addWidget(allowlist_label)
-        self.allowlist_widget = QListWidget()
+        self.allowlist_widget = _WheelSafeListWidget()
         self.allowlist_widget.setObjectName("AllowlistWidget")
         self.allowlist_widget.setMaximumHeight(96)
         for site in settings_manager.blocking_allowlist():
@@ -315,6 +375,14 @@ class SettingsDialog(QDialog):
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
 
+        if self.incognito:
+            # Persisted-state controls are read-only from incognito:
+            # the remembered allowlist and Remember-me belong to
+            # normal windows.
+            self.allowlist_remove_btn.setEnabled(False)
+            self.remember_check.setEnabled(False)
+            self.allowlist_widget.setEnabled(False)
+
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
@@ -348,10 +416,15 @@ class SettingsDialog(QDialog):
 
     def _clear_data(self) -> None:
         if callable(self._on_clear_data):
-            self._on_clear_data()
-            QMessageBox.information(
-                self, "Cleared", "Cookies and cache were cleared."
-            )
+            if self._on_clear_data():
+                QMessageBox.information(
+                    self, "Cleared", "Cookies and cache were cleared."
+                )
+            else:
+                QMessageBox.warning(
+                    self, "Not fully cleared",
+                    "Some cookies or cache could not be cleared.",
+                )
 
     def _open_diagnostics(self) -> None:
         # Owner crash report 2026-12-30: clicking this exited the app
@@ -382,6 +455,10 @@ class SettingsDialog(QDialog):
                     return
                 homepage = classified
 
+        # Stage-then-save with rollback: mutating the shared manager
+        # first made changes live before save, and a failed save (or
+        # Cancel after it) never rolled them back.
+        snapshot = self.settings_manager.snapshot()
         self.settings_manager.set("theme_name", self.theme_combo.currentText())
         self.settings_manager.set("homepage_url", homepage)
         self.settings_manager.set("default_search_engine", self.search_combo.currentText())
@@ -416,6 +493,7 @@ class SettingsDialog(QDialog):
             self.diagnostic_logging_check.isChecked(),
         )
         if not self.settings_manager.save():
+            self.settings_manager.restore(snapshot)
             QMessageBox.critical(
                 self,
                 "Settings not saved",

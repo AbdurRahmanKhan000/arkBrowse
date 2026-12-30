@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
-from PyQt6.QtCore import QCoreApplication, QEvent, QLocale, Qt
+from PyQt6.QtCore import QCoreApplication, QEvent, QLocale, QLockFile, Qt
 from PyQt6.QtWidgets import QApplication
 
 # Re-export all symbols so that tests, shortcuts, and any external scripts
@@ -76,6 +76,18 @@ def main() -> int:
 
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     app = QApplication(sys.argv)
+    # Single instance: a second process would hold its own settings
+    # dict and overwrite the first's saves, and share the Remember-me
+    # profile directory. QLockFile is stale-safe (dead PID unlocks).
+    _lock_path = os.path.join(
+        os.path.dirname(settings_file_path()), "arkbrowse.lock"
+    )
+    os.makedirs(os.path.dirname(_lock_path), exist_ok=True)
+    app._arkbrowse_lock = QLockFile(_lock_path)
+    app._arkbrowse_lock.setStaleLockTime(0)
+    if not app._arkbrowse_lock.tryLock(100):
+        print("arkBrowse is already running.", file=sys.stderr)
+        return 0
     app.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
     app.arkbrowse_windows = []  # keep strong references so windows aren't GC'd
     app.arkbrowse_session_policy = BrowserSessionPolicy()

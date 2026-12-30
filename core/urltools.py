@@ -240,7 +240,8 @@ def validate_stored_url(url: str, *, allow_new_tab: bool = False) -> bool:
     try:
         parts = urlsplit(url.strip())
         host = parts.hostname or ""
-        _ = parts.port
+        if parts.port == 0:
+            return False
     except ValueError:
         return False
     if parts.scheme.lower() not in STORED_SCHEMES:
@@ -263,6 +264,7 @@ def origin_key(url: str) -> str:
     if not parts.scheme or not host:
         return ""
     default = {"http": 80, "https": 443}.get(parts.scheme.lower())
+    display_host = f"[{host}]" if ":" in host else host
     if port is None or port == default:
-        return f"{parts.scheme.lower()}://{host}"
-    return f"{parts.scheme.lower()}://{host}:{port}"
+        return f"{parts.scheme.lower()}://{display_host}"
+    return f"{parts.scheme.lower()}://{display_host}:{port}"

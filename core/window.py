@@ -189,6 +189,7 @@ class BrowserWindow(QMainWindow):
         self._sidebar_open = False
         self._sidebar_tab = "bookmarks"
         self._devtools_view: QWebEngineView | None = None
+        self._devtools_panel: QWidget | None = None
         self._devtools_target: BrowserView | None = None
         self._active_pane = "main"  # "main" (tab) or "split"
         self._omnibox_last_synced = ""
@@ -593,8 +594,10 @@ class BrowserWindow(QMainWindow):
         elif self._sidebar_tab == "downloads":
             self.side_footer_btn.setText("Open Downloads Folder")
             self.side_footer_btn.show()
-            app = QApplication.instance()
-            downloads = getattr(app, "arkbrowse_downloads", []) if app else []
+            # Strictly separated lists: incognito must never list
+            # normal downloads (Phase 3.3 audit, was reading the
+            # normal list in every window).
+            downloads = downloads_list(self.incognito)
             for dl in downloads:
                 rec = dl.get("received", 0)
                 tot = dl.get("total", 0)
@@ -899,6 +902,10 @@ class BrowserWindow(QMainWindow):
     def _on_tab_audible_changed(self, view: BrowserView, audible: bool) -> None:
         if audible:
             self._audible_view_ids.add(id(view))
+        else:
+            # Was add-only: a tab that once played audio was exempt
+            # from idle discard forever.
+            self._audible_view_ids.discard(id(view))
         if hasattr(view, "_tab_audio_btn"):
             if audible or view.page().isAudioMuted():
                 view._tab_audio_btn.show()
@@ -930,28 +937,70 @@ class BrowserWindow(QMainWindow):
 
     # -- DevTools Split Pane (F12) -------------------------------------------
 
+    def _build_devtools_panel(self) -> QWidget:
+        """DevTools in a panel with OUR header + working close X.
+
+        Owner report 2026-12-30: the X inside the Chromium DevTools
+        frontend does nothing in QtWebEngine (the frontend asks the
+        host to close the window; Qt provides no such host action).
+        So arkBrowse provides its own header bar above DevTools with
+        a real close button. F12 / Ctrl+Shift+I also toggle.
+        """
+        panel = QWidget()
+        panel.setObjectName("DevToolsPanel")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        header = QHBoxLayout()
+        header.setContentsMargins(12, 4, 6, 4)
+        header.setSpacing(8)
+        title = QLabel("Developer Tools")
+        title.setObjectName("DevToolsTitle")
+        header.addWidget(title)
+        hint = QLabel("F12 to close")
+        hint.setObjectName("HintLabel")
+        header.addWidget(hint)
+        header.addStretch(1)
+        self.devtools_close_btn = QPushButton("✕")
+        self.devtools_close_btn.setObjectName("DevToolsCloseBtn")
+        self.devtools_close_btn.setFixedSize(30, 26)
+        self.devtools_close_btn.setToolTip("Close Developer Tools (F12)")
+        self.devtools_close_btn.clicked.connect(self.close_devtools)
+        header.addWidget(self.devtools_close_btn)
+        layout.addLayout(header)
+        # DevTools page on THIS window's profile: an incognito target
+        # must never inspect through the normal/default profile.
+        self._devtools_view = QWebEngineView()
+        self._devtools_view.setPage(QWebEnginePage(self.profile, self._devtools_view))
+        layout.addWidget(self._devtools_view, 1)
+        return panel
+
     def open_devtools(self, view: BrowserView | None = None) -> None:
         target = view or self.active_view()
         if target is None:
             return
-        if self._devtools_view is None:
-            # DevTools page on THIS window's profile: an incognito target
-            # must never inspect through the normal/default profile.
-            self._devtools_view = QWebEngineView()
-            self._devtools_view.setPage(QWebEnginePage(self.profile, self._devtools_view))
-            self.main_splitter.addWidget(self._devtools_view)
-            self.main_splitter.setSizes([540, 280])
+        if self._devtools_panel is None:
+            self._devtools_panel = self._build_devtools_panel()
+            self.main_splitter.addWidget(self._devtools_panel)
+            self.main_splitter.setSizes([540, 300])
         target.page().setDevToolsPage(self._devtools_view.page())
         self._devtools_target = target
-        self._devtools_view.show()
+        self._devtools_panel.show()
         self.devtools_action.setChecked(True)
 
-    def toggle_devtools(self) -> None:
-        if self._devtools_view is not None and not self._devtools_view.isHidden():
-            self._devtools_view.hide()
-            if self._devtools_target is not None:
-                self._devtools_target.page().setDevToolsPage(None)
+    def close_devtools(self) -> None:
+        """Single close path: header X, F12 toggle, tab close."""
+        if self._devtools_target is not None:
+            self._devtools_target.page().setDevToolsPage(None)
+            self._devtools_target = None
+        if self._devtools_panel is not None:
+            self._devtools_panel.hide()
+        if hasattr(self, "devtools_action"):
             self.devtools_action.setChecked(False)
+
+    def toggle_devtools(self) -> None:
+        if self._devtools_panel is not None and not self._devtools_panel.isHidden():
+            self.close_devtools()
         else:
             self.open_devtools()
 
@@ -1197,16 +1246,28 @@ class BrowserWindow(QMainWindow):
         dlg.exec()
 
     def _quick_set_theme(self, theme_name: str) -> None:
+        if self.incognito:
+            self.show_toast("Theme changes are not saved from incognito")
+            return
+        snapshot = self.settings_manager.snapshot()
         self.settings_manager.set("theme_name", theme_name)
         if not self.settings_manager.save():
+            self.settings_manager.restore(snapshot)
             self.show_toast(self.settings_manager.last_error or "Could not save settings")
+            return
         self._on_settings_applied()
 
     def _toggle_adblock(self) -> None:
+        if self.incognito:
+            self.show_toast("Blocking changes are not saved from incognito")
+            return
+        snapshot = self.settings_manager.snapshot()
         current = bool(self.settings_manager.get("adblock_enabled"))
         self.settings_manager.set("adblock_enabled", not current)
         if not self.settings_manager.save():
+            self.settings_manager.restore(snapshot)
             self.show_toast(self.settings_manager.last_error or "Could not save settings")
+            return
         self._refresh_stats_ui()
 
     # -- Tab management ------------------------------------------------------
@@ -1349,12 +1410,11 @@ class BrowserWindow(QMainWindow):
             url_str = widget.url().toString()
             if url_str and not url_str.startswith("arkbrowse://"):
                 self._closed_tabs.append(url_str)
-            if widget is self._devtools_target and self._devtools_view is not None:
-                widget.page().setDevToolsPage(None)
-                self._devtools_target = None
-                self._devtools_view.hide()
-                if hasattr(self, "devtools_action"):
-                    self.devtools_action.setChecked(False)
+                del self._closed_tabs[:-25]  # bounded reopen history
+            self._tab_last_active.pop(id(widget), None)
+            self._audible_view_ids.discard(id(widget))
+            if widget is self._devtools_target:
+                self.close_devtools()
         self.tabs.removeTab(index)
         if widget is not None:
             widget.deleteLater()
@@ -1381,11 +1441,12 @@ class BrowserWindow(QMainWindow):
             self.split_panel.setProperty("activePane", False)
         view = self.current_view()
         if view is not None:
+            self._note_tab_active(view)
             self._sync_omnibox_and_security(view.url())
             self._update_reload_action(view)
             self._update_zoom_badge(view)
             self._update_bookmark_star()
-            if self._devtools_view is not None and self._devtools_view.isVisible():
+            if self._devtools_panel is not None and self._devtools_panel.isVisible():
                 view.page().setDevToolsPage(self._devtools_view.page())
                 self._devtools_target = view
 
@@ -1404,8 +1465,12 @@ class BrowserWindow(QMainWindow):
             self.tabs.setTabIcon(index, icon)
 
     def _on_url_changed(self, view: BrowserView, qurl: QUrl) -> None:
-        if qurl.scheme().lower() in ("http", "https", "ftp", "file"):
+        if qurl.scheme().lower() != "arkbrowse":
+            # Internal-page flags must not outlive navigation away
+            # (diagnostics allowances persisted for the tab's life).
             view._ark_start_page = False
+            view._ark_diagnostics = False
+        if qurl.scheme().lower() in ("http", "https", "ftp", "file"):
             self._note_tab_active(view)
             url_str = qurl.toString()
             if url_str and url_str not in self._session_history:
@@ -1550,6 +1615,8 @@ class BrowserWindow(QMainWindow):
             self.settings_manager.get("blocking_mode"),
             self._sidebar_open,
             self._sidebar_tab,
+            bool(self.settings_manager.get("video_compatibility_enabled")),
+            tuple(sorted(self.session_policy.video_force_blocking_sites)),
         )
         if not force and signature == getattr(self, "_stats_signature", None):
             return
@@ -1630,12 +1697,18 @@ class BrowserWindow(QMainWindow):
         palette = THEME_PALETTES.get(theme_name, THEME_PALETTES["Obsidian Dark"])
         self.setStyleSheet(build_stylesheet(palette, incognito=self.incognito))
         self._refresh_toolbar_icons()
-        apply_windows_titlebar_theme(self, dark=(theme_name != "Classic Light"))
+        apply_windows_titlebar_theme(self, dark=True)  # all themes are dark
 
         for i in range(self.tabs.count()):
             view = self.tabs.widget(i)
-            if view is not None and view.url().scheme() == "arkbrowse":
+            # Only start pages refresh; an open diagnostics tab must
+            # not be clobbered by a theme change.
+            if view is not None and getattr(view, "_ark_start_page", False):
                 self._show_start_page(view)
+        if hasattr(self, "split_view") and getattr(
+            self.split_view, "_ark_start_page", False
+        ):
+            self._show_start_page(self.split_view)
 
     def _refresh_toolbar_icons(self) -> None:
         theme_name = self.settings_manager.get("theme_name")
@@ -1743,10 +1816,13 @@ class BrowserWindow(QMainWindow):
         host = candidate.host().lower()
         if not host or host in self._preconnected_hosts:
             return
-        self._preconnected_hosts.add(host)
         view = self.active_view()
-        if view is None:
+        if view is None or not getattr(view, "_ark_start_page", False):
+            # Injecting a preconnect <link> into a web page leaks the
+            # typed destination to that page's scripts (MutationObserver).
+            # Only our own start page may receive it.
             return
+        self._preconnected_hosts.add(host)
         origin = f"{candidate.scheme()}://{host}"
         view.page().runJavaScript(
             "var l=document.createElement('link');l.rel='preconnect';"
@@ -1775,7 +1851,7 @@ class BrowserWindow(QMainWindow):
                 "allowed_video_pause_requests": getattr(self.session_policy, "allowed_video_pause_count", 0),
                 "video_compatibility_enabled": bool(self.settings_manager.get("video_compatibility_enabled")),
                 "diagnostic_log_path": self.diagnostic_logger.path if self.diagnostic_logger.enabled else "(logging off)",
-                "diagnostic_log_tail": self.diagnostic_logger.tail(30) or "(empty)",
+                "diagnostic_log_tail": "(excluded: log lines name visited hosts; share the log file only if you choose)",
             }
             info = collect_diagnostics(
                 self.settings_manager, incognito=self.incognito, extra=extra
@@ -1801,19 +1877,26 @@ class BrowserWindow(QMainWindow):
         else:
             self.show_toast("Only web pages can open in the default browser")
 
-    def clear_browsing_data(self) -> None:
-        """Clear cookies/cache for this profile (both modes)."""
+    def clear_browsing_data(self) -> bool:
+        """Clear cookies/cache/history/permissions. True on success."""
+        ok = True
         try:
             self.profile.cookieStore().deleteAllCookies()
         except Exception:
-            pass
+            ok = False
         try:
             self.profile.clearHttpCache()
         except Exception:
-            pass
+            ok = False
         self._session_history.clear()
+        self._closed_tabs.clear()
+        self.session_policy.permission_decisions.clear()
         self._refresh_omnibox_suggestions()
-        self.show_toast("Cookies and cache cleared")
+        self.show_toast(
+            "Cookies and cache cleared" if ok
+            else "Some data could not be cleared"
+        )
+        return ok
 
     def _note_tab_active(self, view) -> None:
         import time as _time
@@ -1865,6 +1948,7 @@ class BrowserWindow(QMainWindow):
                 "remember_me_active": self._active_remember_me,
                 "hardware_video_active": self._active_hardware_video,
             },
+            incognito=self.incognito,
         )
         dialog.exec()
 
@@ -1975,17 +2059,14 @@ class BrowserWindow(QMainWindow):
         super().showEvent(event)
         # Title-bar theming must run after the native window exists;
         # applying it before show left a white bar on Windows.
-        theme_name = self.settings_manager.get("theme_name")
-        apply_windows_titlebar_theme(
-            self, dark=(theme_name != "Classic Light")
-        )
+        apply_windows_titlebar_theme(self, dark=True)  # all themes are dark
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._stats_timer.stop()
-        if self._devtools_view is not None:
-            if self._devtools_target is not None:
-                self._devtools_target.page().setDevToolsPage(None)
-            self._devtools_view.deleteLater()
+        self.close_devtools()
+        if self._devtools_panel is not None:
+            self._devtools_panel.deleteLater()
+            self._devtools_panel = None
             self._devtools_view = None
         if hasattr(self, "split_view") and self.split_view is not None:
             sp_page = self.split_view.page()
@@ -2005,5 +2086,10 @@ class BrowserWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None and hasattr(app, "arkbrowse_windows") and self in app.arkbrowse_windows:
             app.arkbrowse_windows.remove(self)
+        if self.incognito and app is not None:
+            # Incognito download records die with the last incognito
+            # window; they must not survive into the next one.
+            if not any(getattr(w, "incognito", False) for w in getattr(app, "arkbrowse_windows", [])):
+                downloads_list(True).clear()
 
         super().closeEvent(event)

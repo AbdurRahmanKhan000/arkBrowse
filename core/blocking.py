@@ -355,12 +355,20 @@ class BlockStatsStore:
         if page_url:
             base = page_url.split("#", 1)[0].split("?", 1)[0]
             if "://" in base:
-                return base.lower()
+                # Scheme+host are case-insensitive; the path is not
+                # (/Foo and /foo are different pages).
+                scheme, _, rest = base.partition("://")
+                host, slash, path = rest.partition("/")
+                return f"{scheme.lower()}://{host.lower()}{slash}{path}"
         return f"site:{site_key(page_host)}" if page_host else "site:unknown"
+
+    MAX_PAGES = 200
 
     def record(self, page_key: str, host: str, category: str) -> None:
         self.session_total += 1
         self.session_by_category[category] += 1
+        if page_key not in self._pages and len(self._pages) >= self.MAX_PAGES:
+            self._pages.pop(next(iter(self._pages)))  # oldest first
         self._pages[page_key].record(host, category)
 
     def for_page(self, page_key: str) -> PageBlockStats:

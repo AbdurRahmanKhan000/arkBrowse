@@ -242,7 +242,6 @@ def apply_profile_settings(profile: QWebEngineProfile, settings_manager: Setting
             lambda download, inc=incognito: handle_download_requested(download, inc)
         )
         profile._download_connected = True
-        profile._download_incognito = incognito
 
 
 def shared_browser_session(settings_manager: SettingsManager):
@@ -264,6 +263,14 @@ def shared_browser_session(settings_manager: SettingsManager):
         if settings_manager.get("remember_me_enabled"):
             profile = QWebEngineProfile("arkBrowse", app)
         else:
+            # Remember-me OFF means erase: a leftover persistent
+            # profile would resurrect old cookies when re-enabled.
+            # Delete it before any profile touches the directory.
+            import shutil
+
+            storage = profile_storage_path()
+            if os.path.isdir(storage):
+                shutil.rmtree(storage, ignore_errors=True)
             profile = QWebEngineProfile(app)
         interceptor = AdBlockInterceptor(settings_manager, policy, profile)
         profile.setUrlRequestInterceptor(interceptor)
@@ -360,13 +367,15 @@ class ArkWebEnginePage(QWebEnginePage):
         box = QMessageBox(self._window)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Permission request")
-        box.setText(f"{origin.host()} wants to {label}.")
+        box.setText(f"{origin.scheme()}://{origin.host()}"
+                    + (f":{origin.port()}" if origin.port() not in (-1, 80, 443) else "")
+                    + f" wants to {label}.")
         box.setInformativeText(
             "arkBrowse blocks this unless you allow it. Your choice is "
             "remembered for this site only until arkBrowse closes"
             + (" (incognito choices are never shared)." if self._window.incognito else ".")
         )
-        allow = box.addButton("Allow once", QMessageBox.ButtonRole.AcceptRole)
+        allow = box.addButton("Allow for this session", QMessageBox.ButtonRole.AcceptRole)
         block = box.addButton("Block", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(block)
         box.exec()
@@ -511,7 +520,14 @@ class ArkWebEnginePage(QWebEnginePage):
         box = QMessageBox(self._window)
         box.setIcon(QMessageBox.Icon.Critical)
         box.setWindowTitle("Certificate warning")
-        box.setText("arkBrowse could not verify this website's certificate.")
+        try:
+            cert_host = error.url().host()
+        except Exception:
+            cert_host = ""
+        box.setText(
+            "arkBrowse could not verify the certificate for "
+            + (cert_host or "this website") + "."
+        )
         box.setInformativeText(
             f"{description}\n\nOnly continue if you trust this site."
         )
@@ -535,7 +551,15 @@ class BrowserView(QWebEngineView):
         self._ark_start_page = False
         self.setPage(ArkWebEnginePage(window, profile, self))
 
-    def createWindow(self, _type):  # noqa: N802
+    def createWindow(self, window_type):  # noqa: N802
+        # window.open / OAuth popups expect about:blank they can
+        # script; loading the start page broke opener assumptions.
+        # Plain new-tab requests keep the start page.
+        name = getattr(window_type, "name", str(window_type))
+        if "Dialog" in name or "Window" in name:
+            view = self._window.add_tab(url=QUrl("about:blank"), focus=True)
+            view._ark_start_page = False
+            return view
         return self._window.add_tab(focus=True)
 
     def focusInEvent(self, event) -> None:  # noqa: N802
@@ -776,7 +800,7 @@ class BrowserView(QWebEngineView):
               if (el.tagName === 'PRE') html += '<pre>' + el.innerText.replace(/</g,'&lt;') + '</pre>';
               else if (/^H[1-4]$/.test(el.tagName)) html += '<' + el.tagName.toLowerCase() + '>' + t.replace(/</g,'&lt;') + '</' + el.tagName.toLowerCase() + '>';
               else if (el.tagName === 'BLOCKQUOTE') html += '<blockquote>' + t.replace(/</g,'&lt;') + '</blockquote>';
-              else if (el.tagName === 'UL' || el.tagName === 'OL') html += '<' + el.tagName.toLowerCase() + '>' + el.innerHTML + '</' + el.tagName.toLowerCase() + '>';
+              else if (el.tagName === 'UL' || el.tagName === 'OL') {{ var items=''; el.querySelectorAll(':scope > li').forEach(function(li){{ items += '<li>' + (li.innerText||'').trim().replace(/</g,'&lt;') + '</li>'; }}); html += '<' + el.tagName.toLowerCase() + '>' + items + '</' + el.tagName.toLowerCase() + '>'; }}
               else if (el.tagName === 'P') html += '<p>' + t.replace(/</g,'&lt;') + '</p>';
             }});
           }}
@@ -822,9 +846,12 @@ class BrowserView(QWebEngineView):
             "PNG Image (*.png);;All Files (*.*)",
         )
         if file_path:
-            pixmap.save(file_path, "PNG")
+            saved = pixmap.save(file_path, "PNG")
             if hasattr(self._window, "show_toast"):
-                self._window.show_toast(f"Screenshot saved: {os.path.basename(file_path)}")
+                self._window.show_toast(
+                    f"Screenshot saved: {os.path.basename(file_path)}"
+                    if saved else "Screenshot could not be saved"
+                )
 
     def _view_source(self) -> None:
         current = self.url().toString()

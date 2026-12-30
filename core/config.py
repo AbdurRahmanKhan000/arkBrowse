@@ -6,7 +6,7 @@ import os
 import sys
 
 APP_NAME = "arkBrowse"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 ORG_NAME = "arkBrowse"
 SETTINGS_VERSION = 3
 
@@ -16,11 +16,6 @@ NEW_TAB_URL = "arkbrowse://newtab"
 # like YouTube, LinkedIn, and Facebook render in standard Left-to-Right layout
 # instead of falling back to regional RTL or legacy views.
 DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.9"
-DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/140.0.0.0 Safari/537.36"
-)
 
 
 def build_user_agent(chromium_version: str = "", platform: str | None = None) -> str:
@@ -150,21 +145,6 @@ THEME_PALETTES = {
         "accent_text": "#FFFFFF",
         "danger": "#FF6961",
         "success": "#64D2FF",
-    },
-    # Apple-like light: #F5F5F7 canvas, white cards, deep red accent.
-    "Classic Light": {
-        "bg": "#F5F5F7",
-        "panel": "#FFFFFF",
-        "elevated": "#ECECF0",
-        "hover": "#E2E2E8",
-        "border": "#D8D8DE",
-        "text": "#1D1D1F",
-        "text_dim": "#6E6E73",
-        "accent": "#D70015",
-        "accent_hover": "#E3001B",
-        "accent_text": "#FFFFFF",
-        "danger": "#D70015",
-        "success": "#248A3D",
     },
 }
 
