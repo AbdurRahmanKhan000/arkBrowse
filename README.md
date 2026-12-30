@@ -11,9 +11,33 @@
 
 <p align="center">Part of the <strong>ARK Ecosystem</strong></p>
 
-![arkBrowse start page](docs/screenshots/start-page.png)
+## Screenshots
 
-![arkBrowse main window](docs/screenshots/main-window.png)
+### Start page
+
+<p align="center">
+  <img src="docs/screenshots/start-page.png" width="860" alt="arkBrowse start page"/>
+</p>
+
+<p align="center"><em>Red shield start page with live privacy counters.</em></p>
+
+<br/>
+
+### Main window
+
+<p align="center">
+  <img src="docs/screenshots/main-window.png" width="860" alt="arkBrowse main window"/>
+</p>
+
+<p align="center"><em>Equal-width tabs, filled icons and a clean toolbar.</em></p>
+
+<br/>
+
+### Showcase video
+
+<p align="center">
+  <a href="docs/screenshots/arkBrowse-showcase.mp4">▶ Watch the arkBrowse showcase video</a>
+</p>
 
 ## About
 
@@ -48,11 +72,27 @@ extensions.
   the browser engine, media support and privacy mode in a report
   that is safe to share when asking for help.
 
-![Toolbar icons](docs/screenshots/toolbar-icons.png)
+### Toolbar icons
 
-![Tabs](docs/screenshots/tabs.png)
+<p align="center">
+  <img src="docs/screenshots/toolbar-icons.png" width="760" alt="Toolbar icons"/>
+</p>
 
-![Settings](docs/screenshots/settings.png)
+<br/>
+
+### Tabs
+
+<p align="center">
+  <img src="docs/screenshots/tabs.png" width="760" alt="Tabs"/>
+</p>
+
+<br/>
+
+### Settings
+
+<p align="center">
+  <img src="docs/screenshots/settings.png" width="640" alt="Settings"/>
+</p>
 
 ## Download
 

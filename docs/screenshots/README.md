@@ -8,6 +8,7 @@ The main README links to these exact filenames in this folder:
 - `toolbar-icons.png` — toolbar icons close-up
 - `tabs.png` — tab bar with equal tabs and close buttons
 - `settings.png` — Settings grouped cards
+- `arkBrowse-showcase.mp4` — silent showcase video (40 seconds)
 
 ## How to add them
 
@@ -16,7 +17,7 @@ upload PNG files, so screenshots are added once, manually:
 
 1. Open the repository on GitHub and go to `docs/screenshots/`.
 2. Click **Add file → Upload files**.
-3. Drag in the five PNGs with the exact names above.
+3. Drag in the five PNGs and the MP4 video with the exact names above.
 4. Commit to `main` with message: `Add README screenshots`.
 5. Open the repository home page and confirm every image renders.
 
