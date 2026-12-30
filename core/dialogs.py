@@ -176,6 +176,33 @@ class SettingsDialog(QDialog):
         self.blocking_mode_combo.setCurrentIndex(1 if current_mode == "strict" else 0)
         mode_form.addRow("Blocking mode", self.blocking_mode_combo)
         card_layout.addLayout(mode_form)
+        self.strict_warning_label = QLabel(
+            "Strict can break video sites and chat/consent tools. "
+            "Standard is recommended for everyday browsing."
+        )
+        self.strict_warning_label.setWordWrap(True)
+        self.strict_warning_label.setObjectName("HintLabel")
+        self.strict_warning_label.setVisible(current_mode == "strict")
+        self.blocking_mode_combo.currentIndexChanged.connect(
+            lambda _i: self.strict_warning_label.setVisible(
+                self.blocking_mode_combo.currentData() == "strict"
+            )
+        )
+        card_layout.addWidget(self.strict_warning_label)
+        self.video_compat_check = QCheckBox("Video compatibility (recommended)")
+        self.video_compat_check.setChecked(
+            bool(settings_manager.get("video_compatibility_enabled"))
+        )
+        card_layout.addWidget(self.video_compat_check)
+        video_hint = QLabel(
+            "On recognised video sites (YouTube and similar), blocking "
+            "pauses automatically so playback does not stop. The "
+            "Privacy Shield shows this honestly and lets you block "
+            "trackers there anyway with one tap."
+        )
+        video_hint.setWordWrap(True)
+        video_hint.setObjectName("HintLabel")
+        card_layout.addWidget(video_hint)
         allowlist_label = QLabel(
             "Sites where blocking is paused (remembered). "
             "Pause a site from the Privacy Shield panel."
@@ -368,6 +395,9 @@ class SettingsDialog(QDialog):
                 self.allowlist_widget.item(i).text()
                 for i in range(self.allowlist_widget.count())
             ),
+        )
+        self.settings_manager.set(
+            "video_compatibility_enabled", self.video_compat_check.isChecked()
         )
         self.settings_manager.set("force_https_enabled", self.https_check.isChecked())
         self.settings_manager.set("javascript_enabled", self.javascript_check.isChecked())

@@ -6,7 +6,7 @@ import os
 import sys
 
 APP_NAME = "arkBrowse"
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.2.0"
 ORG_NAME = "arkBrowse"
 SETTINGS_VERSION = 3
 
@@ -79,6 +79,10 @@ DEFAULT_SETTINGS = {
     # and video stops were then reported on Windows. Safe default OFF
     # (software decode); user can enable and restart to compare.
     "hardware_video_acceleration": False,
+    # Phase 3.2: recognised video sites auto-pause blocking (owner
+    # proved paused blocking plays; resumed Strict/Standard stops).
+    # Honest shield note + one-tap override; off = always block.
+    "video_compatibility_enabled": True,
     # Opt-in local diagnostic log (off by default; sanitised events
     # beside settings.json, never uploaded).
     "diagnostic_logging_enabled": False,

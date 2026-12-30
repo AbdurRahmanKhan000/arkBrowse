@@ -157,6 +157,7 @@ class SettingsManager:
             "remember_me_enabled",
             "hardware_video_acceleration",
             "diagnostic_logging_enabled",
+            "video_compatibility_enabled",
         }:
             return isinstance(value, bool)
         if key == "blocking_mode":

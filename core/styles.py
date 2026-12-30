@@ -12,208 +12,120 @@ from PyQt6.QtSvg import QSvgRenderer
 
 from .config import INCOGNITO_ACCENT, resource_path
 
+# Phase 3.2 realistic icons: rich FILLED glyphs (Fluent/SF-like),
+# drawn as original vector paths in code. {c}=base, {l}=light,
+# {d}=dark shades derived from the requested colour, so every icon
+# carries a subtle vertical gradient + top highlight for depth at
+# small sizes. A soft offset shadow is added by make_svg_icon.
+def _g(fill="url(#g)"):
+    return f'fill="{fill}"'
+
 _ICON_PATHS: dict[str, str] = {
-    "back": (
-        '<path d="M15 6l-6 6 6 6" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "forward": (
-        '<path d="M9 6l6 6-6 6" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "reload": (
-        '<path d="M21 12a9 9 0 1 1-3-6.7" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round"/>'
-        '<path d="M21 3v6h-6" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "stop": (
-        '<path d="M6 6l12 12M18 6l-12 12" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round"/>'
-    ),
-    "home": (
-        '<path d="M4 11l8-7 8 7" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-        '<path d="M6 10v9h12v-9" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-        '<path d="M10 19v-5h4v5" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "lock_closed": (
-        '<rect x="5" y="11" width="14" height="9" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<path d="M8 11V7a4 4 0 0 1 8 0v4" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round"/>'
-    ),
-    "lock_open": (
-        '<rect x="5" y="11" width="14" height="9" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<path d="M8 11V7a4 4 0 0 1 7.5-2" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round"/>'
-    ),
-    "settings": (
-        '<circle cx="12" cy="12" r="3" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1'
-        'M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" '
-        'stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
-    ),
-    "incognito": (
-        '<path d="M2 8h4l2 2h8l2-2h4" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-        '<circle cx="7" cy="13" r="3" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<circle cx="17" cy="13" r="3" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<path d="M10 13h4" stroke="{c}" stroke-width="2" fill="none"/>'
-    ),
-    "window": (
-        '<rect x="3" y="4" width="18" height="16" rx="2" stroke="{c}" '
-        'stroke-width="2" fill="none"/>'
-        '<path d="M3 9h18M8 4v5M16 4v5" stroke="{c}" stroke-width="2" '
-        'fill="none" stroke-linecap="round"/>'
-    ),
-    "save": (
-        '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" '
-        'stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-        '<polyline points="17 21 17 13 7 13 7 21" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<polyline points="7 3 7 8 15 8" stroke="{c}" stroke-width="2" fill="none"/>'
-    ),
-    "print": (
-        '<polyline points="6 9 6 2 18 2 18 9" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" '
-        'stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-        '<rect x="6" y="14" width="12" height="8" stroke="{c}" stroke-width="2" fill="none"/>'
-    ),
-    "image": (
-        '<rect x="3" y="3" width="18" height="18" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<circle cx="8.5" cy="8.5" r="1.5" fill="{c}"/>'
-        '<polyline points="21 15 16 10 5 21" stroke="{c}" stroke-width="2" fill="none"/>'
-    ),
-    "copy": (
-        '<rect x="9" y="9" width="13" height="13" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke="{c}" stroke-width="2" fill="none"/>'
-    ),
-    "link": (
-        '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" '
-        'stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
-        '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" '
-        'stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
-    ),
-    "star": (
-        '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 '
-        '5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke="{c}" stroke-width="2" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "star_filled": (
-        '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 '
-        '5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke="{c}" stroke-width="2" '
-        'fill="{c}" stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "sidebar": (
-        '<rect x="3" y="3" width="18" height="18" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<line x1="15" y1="3" x2="15" y2="21" stroke="{c}" stroke-width="2"/>'
-    ),
-    "devtools": (
-        '<polyline points="16 18 22 12 16 6" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-        '<polyline points="8 6 2 12 8 18" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "search": (
-        '<circle cx="11" cy="11" r="7" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<line x1="21" y1="21" x2="16.65" y2="16.65" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
-    ),
-    "command": (
-        '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6'
-        'a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 '
-        '3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z" stroke="{c}" stroke-width="1.8" fill="none"/>'
-    ),
-    "shield": (
-        '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke="{c}" '
-        'stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "download": (
-        '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" stroke="{c}" '
-        'stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-        '<polyline points="7 10 12 15 17 10" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-        '<line x1="12" y1="15" x2="12" y2="3" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
-    ),
-    "close": (
-        '<line x1="18" y1="6" x2="6" y2="18" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
-        '<line x1="6" y1="6" x2="18" y2="18" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
-    ),
-    "up": (
-        '<polyline points="18 15 12 9 6 15" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "down": (
-        '<polyline points="6 9 12 15 18 9" stroke="{c}" stroke-width="2" fill="none" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-    ),
-    "inspect": (
-        '<rect x="3" y="3" width="18" height="18" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<path d="M12 12l7 7M12 12l2.5 7 1.8-2.7L19 14.5 12 12z" stroke="{c}" stroke-width="1.6" fill="{c}"/>'
-    ),
-    "code": (
-        '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<polyline points="14 2 14 8 20 8" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<polyline points="10 13 8 15 10 17" stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
-        '<polyline points="14 13 16 15 14 17" stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
-    ),
-    "cut": (
-        '<circle cx="6" cy="6" r="3" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<circle cx="6" cy="18" r="3" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<line x1="20" y1="4" x2="8.12" y2="15.88" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
-        '<line x1="14.47" y1="14.48" x2="20" y2="20" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
-        '<line x1="8.12" y1="8.12" x2="12" y2="12" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
-    ),
-    "paste": (
-        '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" '
-        'stroke="{c}" stroke-width="2" fill="none"/>'
-        '<rect x="8" y="2" width="8" height="4" rx="1" stroke="{c}" stroke-width="2" fill="none"/>'
-    ),
-    "plus": (
-        '<line x1="12" y1="5" x2="12" y2="19" stroke="{c}" stroke-width="2.2" stroke-linecap="round"/>'
-        '<line x1="5" y1="12" x2="19" y2="12" stroke="{c}" stroke-width="2.2" stroke-linecap="round"/>'
-    ),
-    "reader": (
-        '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
-        '<path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
-    ),
-    "split": (
-        '<rect x="3" y="3" width="18" height="18" rx="2" stroke="{c}" stroke-width="2" fill="none"/>'
-        '<line x1="12" y1="3" x2="12" y2="21" stroke="{c}" stroke-width="2"/>'
-    ),
-    "camera": (
-        '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" '
-        'stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
-        '<circle cx="12" cy="13" r="4" stroke="{c}" stroke-width="2" fill="none"/>'
-    ),
-    "volume_on": (
-        '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
-        '<path d="M15.54 8.46a5 5 0 0 1 0 7.07" stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>'
-    ),
-    "volume_off": (
-        '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" stroke="{c}" stroke-width="2" fill="none" stroke-linejoin="round"/>'
-        '<line x1="23" y1="9" x2="17" y2="15" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
-        '<line x1="17" y1="9" x2="23" y2="15" stroke="{c}" stroke-width="2" stroke-linecap="round"/>'
-    ),
+    "back": '<path d="M15.8 4.2a1.6 1.6 0 0 1 0 2.3L9.4 12l6.4 5.5a1.6 1.6 0 1 1-2.1 2.4L6 13.5a2 2 0 0 1 0-3l7.7-6.4a1.6 1.6 0 0 1 2.1.1z" fill="url(#g)"/>',
+    "forward": '<path d="M8.2 4.2a1.6 1.6 0 0 0 0 2.3L14.6 12l-6.4 5.5a1.6 1.6 0 1 0 2.1 2.4l7.7-6.4a2 2 0 0 0 0-3L10.3 4.1a1.6 1.6 0 0 0-2.1.1z" fill="url(#g)"/>',
+    "reload": '<path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" fill="none" stroke="url(#g)" stroke-width="3" stroke-linecap="round"/><path d="M21.5 2.8v5.4a1 1 0 0 1-1 1h-5.4a1 1 0 0 1-.7-1.7l2.4-2.4-1.6-1.6a1 1 0 0 1 1.4-1.4l3.2 3.2a1 1 0 0 1 1.7-.5z" fill="url(#g)"/>',
+    "stop": '<path d="M7 4.8 12 9.8l5-5a1.8 1.8 0 1 1 2.5 2.5l-5 5 5 5A1.8 1.8 0 1 1 17 19.8l-5-5-5 5A1.8 1.8 0 1 1 4.5 17.3l5-5-5-5A1.8 1.8 0 1 1 7 4.8z" fill="url(#g)"/>',
+    "home": '<path fill-rule="evenodd" d="M12 2.8 21.5 11a1.5 1.5 0 0 1-1 2.6H19V20a1.6 1.6 0 0 1-1.6 1.6h-3.2v-5.4a2.2 2.2 0 0 0-4.4 0v5.4H6.6A1.6 1.6 0 0 1 5 20v-6.4H3.5a1.5 1.5 0 0 1-1-2.6L12 2.8z" fill="url(#g)"/><ellipse cx="12" cy="8" rx="5" ry="2.2" fill="#fff" opacity="0.18"/>',
+    "lock_closed": '<path d="M12 2.5a5 5 0 0 1 5 5V10h.6A2.4 2.4 0 0 1 20 12.4v7.2A2.4 2.4 0 0 1 17.6 22H6.4A2.4 2.4 0 0 1 4 19.6v-7.2A2.4 2.4 0 0 1 6.4 10H7V7.5a5 5 0 0 1 5-5zm0 3a2 2 0 0 0-2 2V10h4V7.5a2 2 0 0 0-2-2z" fill="url(#g)"/><circle cx="12" cy="15" r="1.9" fill="#101114" opacity="0.55"/><rect x="11.2" y="15.8" width="1.6" height="3" rx="0.8" fill="#101114" opacity="0.55"/>',
+    "lock_open": '<path d="M12 2.5a5 5 0 0 1 4.9 5.7l-2.9.6A2 2 0 0 0 10 7.5V10h7.6A2.4 2.4 0 0 1 20 12.4v7.2A2.4 2.4 0 0 1 17.6 22H6.4A2.4 2.4 0 0 1 4 19.6v-7.2A2.4 2.4 0 0 1 6.4 10H7V7.5a5 5 0 0 1 5-5z" fill="url(#g)"/><circle cx="12" cy="15" r="1.9" fill="#101114" opacity="0.55"/><rect x="11.2" y="15.8" width="1.6" height="3" rx="0.8" fill="#101114" opacity="0.55"/>',
+    "settings": '<g fill="url(#g)">' + ''.join(f'<rect x="10.6" y="2.6" width="2.8" height="3.8" rx="1.2" transform="rotate({a} 12 12)"/>' for a in range(0,360,45)) + '<circle cx="12" cy="12" r="6.4"/></g><circle cx="12" cy="12" r="3" fill="#101114" opacity="0.5"/><circle cx="12" cy="12" r="3" fill="none" stroke="#fff" stroke-opacity="0.25"/>',
+    "incognito": '<path d="M2.5 7.2A1.7 1.7 0 0 1 4.2 5.5h2.1a2 2 0 0 1 1.4.6l1.7 1.7h5.2l1.7-1.7a2 2 0 0 1 1.4-.6h2.1a1.7 1.7 0 0 1 1.2 2.9l-1.3 1.3c.2.5.3 1.1.3 1.7 0 3.3-2.7 6-6 6-2.2 0-4.1-1.2-5.1-3h-1.8c-1 1.8-2.9 3-5.1 3-3.3 0-6-2.7-6-6 0-.6.1-1.2.3-1.7L2.5 7.2z" fill="url(#g)"/><circle cx="8" cy="11.4" r="2.6" fill="#101114" opacity="0.45"/><circle cx="16" cy="11.4" r="2.6" fill="#101114" opacity="0.45"/><ellipse cx="7" cy="10.2" rx="1.1" ry="0.6" fill="#fff" opacity="0.5"/><ellipse cx="15" cy="10.2" rx="1.1" ry="0.6" fill="#fff" opacity="0.5"/>',
+    "window": '<rect x="2.5" y="3.5" width="19" height="17" rx="3" fill="url(#g)"/><rect x="2.5" y="3.5" width="19" height="5.2" rx="3" fill="#fff" opacity="0.22"/><circle cx="6" cy="6.1" r="1.1" fill="#101114" opacity="0.5"/><circle cx="9.4" cy="6.1" r="1.1" fill="#101114" opacity="0.35"/><rect x="5.2" y="11.4" width="13.6" height="6.6" rx="1.6" fill="#101114" opacity="0.62"/>',
+    "save": '<path d="M5 2.5h9.6L20 7.9V19a2.5 2.5 0 0 1-2.5 2.5h-12A2.5 2.5 0 0 1 3 19V5A2.5 2.5 0 0 1 5.5 2.5H5z" fill="url(#g)"/><rect x="7" y="3.8" width="7" height="5.4" rx="1" fill="#101114" opacity="0.4"/><rect x="6.6" y="13" width="10.8" height="7.4" rx="1.2" fill="#fff" opacity="0.85"/>',
+    "print": '<rect x="6.5" y="2.5" width="11" height="6" rx="1.2" fill="url(#g)"/><path d="M5 8h14a3 3 0 0 1 3 3v5a2 2 0 0 1-2 2h-1.5v2.2A1.8 1.8 0 0 1 16.7 22H7.3a1.8 1.8 0 0 1-1.8-1.8V18H4a2 2 0 0 1-2-2v-5a3 3 0 0 1 3-3z" fill="url(#g)"/><rect x="7.2" y="14.6" width="9.6" height="5.8" rx="1" fill="#fff" opacity="0.9"/><rect x="8.6" y="16.2" width="6.8" height="1.1" rx="0.55" fill="#101114" opacity="0.45"/><rect x="8.6" y="18.2" width="4.6" height="1.1" rx="0.55" fill="#101114" opacity="0.35"/>',
+    "image": '<rect x="2.5" y="2.5" width="19" height="19" rx="3.4" fill="url(#g)"/><circle cx="8.4" cy="8.2" r="2" fill="#fff" opacity="0.9"/><path d="M4 19.5 9.6 12l3.6 4.2 2.8-3.2 4 4.6a2 2 0 0 1-1.5 3.2H5.5A2 2 0 0 1 4 19.5z" fill="#101114" opacity="0.38"/>',
+    "copy": '<rect x="8.5" y="8.5" width="12.5" height="13" rx="2.6" fill="url(#g)"/><path d="M15.5 8.5v-3A3 3 0 0 0 12.5 2.5h-7A3 3 0 0 0 2.5 5.5v10a3 3 0 0 0 3 3h3v-10z" fill="{d}"/>',
+    "link": '<path d="M10.6 13.4a4.6 4.6 0 0 0 6.5 0l3-3a4.6 4.6 0 1 0-6.5-6.5l-1.7 1.7a1.7 1.7 0 1 0 2.4 2.4l1.7-1.7a1.2 1.2 0 0 1 1.7 1.7l-3 3a1.2 1.2 0 0 1-1.7 0 1.7 1.7 0 1 0-2.4 2.4zM13.4 10.6a4.6 4.6 0 0 0-6.5 0l-3 3a4.6 4.6 0 1 0 6.5 6.5l1.7-1.7a1.7 1.7 0 1 0-2.4-2.4l-1.7 1.7a1.2 1.2 0 0 1-1.7-1.7l3-3a1.2 1.2 0 0 1 1.7 0 1.7 1.7 0 1 0 2.4-2.4z" fill="url(#g)"/>',
+    "star": '<path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.4a1 1 0 0 1-1.5 1L12 18.4l-5.3 3a1 1 0 0 1-1.5-1l1.1-6.4L1.6 9.4l6.5-.9L11 2.6a1.1 1.1 0 0 1 1 0z" fill="none" stroke="url(#g)" stroke-width="2.2" stroke-linejoin="round"/>',
+    "star_filled": '<path d="M12 2.4l3 6.1 6.7 1-4.9 4.7 1.2 6.7a1 1 0 0 1-1.5 1L12 19l-5.5 2.9a1 1 0 0 1-1.5-1l1.2-6.7-4.9-4.7 6.7-1 3-6.1a1.1 1.1 0 0 1 1 0z" fill="url(#g)"/><ellipse cx="10" cy="8" rx="3" ry="1.6" fill="#fff" opacity="0.28"/>',
+    "sidebar": '<rect x="2.5" y="2.5" width="19" height="19" rx="3.4" fill="url(#g)"/><rect x="15.2" y="2.5" width="6.3" height="19" rx="3.4" fill="#101114" opacity="0.62"/><rect x="5.4" y="6" width="6.8" height="1.7" rx="0.85" fill="#fff" opacity="0.75"/><rect x="5.4" y="10" width="6.8" height="1.7" rx="0.85" fill="#fff" opacity="0.5"/><rect x="5.4" y="14" width="4.8" height="1.7" rx="0.85" fill="#fff" opacity="0.35"/>',
+    "devtools": '<path d="M8.7 5.2a1.7 1.7 0 0 1 0 2.4L4.4 12l4.3 4.4a1.7 1.7 0 1 1-2.4 2.4L.9 13.2a1.7 1.7 0 0 1 0-2.4l5.4-5.6a1.7 1.7 0 0 1 2.4 0zM15.3 5.2a1.7 1.7 0 0 1 2.4 0l5.4 5.6a1.7 1.7 0 0 1 0 2.4l-5.4 5.6a1.7 1.7 0 1 1-2.4-2.4l4.3-4.4-4.3-4.4a1.7 1.7 0 0 1 0-2.4z" fill="url(#g)"/>',
+    "search": '<circle cx="10.8" cy="10.8" r="6.6" fill="none" stroke="url(#g)" stroke-width="3.2"/><path d="M15.8 15.8 20.6 20.6a1.9 1.9 0 1 0 2.7-2.7l-4.8-4.8a1.9 1.9 0 1 0-2.7 2.7z" fill="url(#g)"/><ellipse cx="8.4" cy="7.8" rx="2.2" ry="1.2" fill="#fff" opacity="0.35"/>',
+    "command": '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 6 0 3 3 0 0 0-3-3H6a3 3 0 0 0 0 6 3 3 0 0 0 3-3V6a3 3 0 0 0-6 0 3 3 0 0 0 3 3h12a3 3 0 0 0 0-6z" fill="none" stroke="url(#g)" stroke-width="2.7"/>',
+    "shield": '<path d="M12 1.8 20.5 5v6.2c0 5.4-3.6 9.3-8.5 11-4.9-1.7-8.5-5.6-8.5-11V5L12 1.8z" fill="url(#g)"/><path d="M12 4 18 6.3v4.9c0 4-2.6 7-6 8.4-3.4-1.4-6-4.4-6-8.4V6.3L12 4z" fill="#fff" opacity="0.16"/><path d="m8.6 11.8 2.3 2.3 4.5-4.8a1.5 1.5 0 1 1 2.2 2L12 16.9a1.5 1.5 0 0 1-2.1 0l-3.4-3.4a1.5 1.5 0 1 1 2.1-1.7z" fill="#fff"/>',
+    "download": '<path d="M12 2.5a1.8 1.8 0 0 1 1.8 1.8v8l2.6-2.6a1.8 1.8 0 1 1 2.5 2.5l-5.6 5.6a1.8 1.8 0 0 1-2.6 0l-5.6-5.6a1.8 1.8 0 1 1 2.5-2.5l2.6 2.6v-8A1.8 1.8 0 0 1 12 2.5z" fill="url(#g)"/><path d="M3.5 16.5a1.8 1.8 0 0 1 1.8 1.8v.9h13.4v-.9a1.8 1.8 0 1 1 3.6 0V20a2.3 2.3 0 0 1-2.3 2.3H4A2.3 2.3 0 0 1 1.7 20v-1.7a1.8 1.8 0 0 1 1.8-1.8z" fill="url(#g)"/>',
+    "close": '<path d="M7 4.8 12 9.8l5-5a1.8 1.8 0 1 1 2.5 2.5l-5 5 5 5A1.8 1.8 0 1 1 17 19.8l-5-5-5 5A1.8 1.8 0 1 1 4.5 17.3l5-5-5-5A1.8 1.8 0 1 1 7 4.8z" fill="url(#g)"/>',
+    "up": '<path d="M12 5.2 20 13a1.7 1.7 0 1 1-2.4 2.4L12 10l-5.6 5.4A1.7 1.7 0 1 1 4 13l8-7.8z" fill="url(#g)"/>',
+    "down": '<path d="M12 18.8 4 11a1.7 1.7 0 1 1 2.4-2.4L12 14l5.6-5.4A1.7 1.7 0 1 1 20 11l-8 7.8z" fill="url(#g)"/>',
+    "inspect": '<rect x="2.5" y="2.5" width="19" height="19" rx="3.4" fill="url(#g)"/><path d="M10 6.5 17.5 14l-3.8.4 1.8 3.9a1.4 1.4 0 0 1-2.5 1.2l-1.8-3.9-2.9 2.6a1.4 1.4 0 0 1-2.3-1.2L10 6.5z" fill="#fff"/>',
+    "code": '<path d="M6 2.5h7.6L20 8.9V19a2.5 2.5 0 0 1-2.5 2.5h-12A2.5 2.5 0 0 1 3 19V5A2.5 2.5 0 0 1 5.5 2.5H6z" fill="url(#g)"/><path d="M13.5 2.5v5a1.5 1.5 0 0 0 1.5 1.5h5" fill="#fff" opacity="0.35"/><path d="m9.7 12.3-2.2 2.2 2.2 2.2a1.5 1.5 0 1 1-2.1 2.1l-3.3-3.3a1.5 1.5 0 0 1 0-2.1l3.3-3.3a1.5 1.5 0 1 1 2.1 2.1zM14.3 12.3a1.5 1.5 0 1 1 2.1-2.1l3.3 3.3a1.5 1.5 0 0 1 0 2.1l-3.3 3.3a1.5 1.5 0 1 1-2.1-2.1l2.2-2.2-2.2-2.2z" fill="#fff"/>',
+    "cut": '<path d="M20.6 3.4a1.6 1.6 0 0 1-.5 2.2L9.4 12.8a4.5 4.5 0 1 1-2-1.9l11-7.5a1.6 1.6 0 0 1 2.2 0zM9.4 11.2l10.7 7.2a1.6 1.6 0 1 1-1.7 2.7l-11-7.5a4.5 4.5 0 1 1 2-2.4z" fill="url(#g)"/><circle cx="6" cy="6" r="1.5" fill="#101114" opacity="0.45"/><circle cx="6" cy="18" r="1.5" fill="#101114" opacity="0.45"/>',
+    "paste": '<path d="M16.5 4.5h2A3 3 0 0 1 21.5 7.5v11a3 3 0 0 1-3 3h-13a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3h2" fill="url(#g)"/><rect x="7.5" y="2" width="9" height="5" rx="2" fill="url(#g)"/><rect x="6.4" y="10" width="11.2" height="1.8" rx="0.9" fill="#fff" opacity="0.7"/><rect x="6.4" y="13.6" width="8.4" height="1.8" rx="0.9" fill="#fff" opacity="0.5"/>',
+    "plus": '<path d="M12 3a1.9 1.9 0 0 1 1.9 1.9v5.2h5.2A1.9 1.9 0 1 1 19.1 14h-5.2v5.1A1.9 1.9 0 1 1 10.1 19.1V14H4.9A1.9 1.9 0 1 1 4.9 10.1h5.2V4.9A1.9 1.9 0 0 1 12 3z" fill="url(#g)"/>',
+    "reader": '<path d="M11 5.2C9.8 3.8 7.8 3 5.4 3H3.2A1.2 1.2 0 0 0 2 4.2v15a1.2 1.2 0 0 0 1.4 1.2c2.4-.5 5-.5 7.6.7V5.2zM13 5.2v15.9c2.6-1.2 5.2-1.2 7.6-.7A1.2 1.2 0 0 0 22 19.2v-15A1.2 1.2 0 0 0 20.8 3h-2.2c-2.4 0-4.4.8-5.6 2.2z" fill="url(#g)"/><path d="M5 7h4M5 10.5h4M15 7h4M15 10.5h4" stroke="#fff" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round"/>',
+    "split": '<rect x="2.5" y="2.5" width="19" height="19" rx="3.4" fill="url(#g)"/><rect x="12.8" y="2.5" width="8.7" height="19" rx="3.4" fill="#101114" opacity="0.62"/><rect x="5.2" y="6" width="5" height="1.7" rx="0.85" fill="#fff" opacity="0.75"/><rect x="5.2" y="10" width="5" height="1.7" rx="0.85" fill="#fff" opacity="0.5"/>',
+    "camera": '<path d="M8.2 4.5 9.7 2.8A2 2 0 0 1 11.2 2h1.6a2 2 0 0 1 1.5.8l1.5 1.7h3.4A3.3 3.3 0 0 1 22.5 7.8v10.4a3.3 3.3 0 0 1-3.3 3.3H4.8a3.3 3.3 0 0 1-3.3-3.3V7.8a3.3 3.3 0 0 1 3.3-3.3h3.4z" fill="url(#g)"/><circle cx="12" cy="13" r="4.6" fill="#101114" opacity="0.5"/><circle cx="12" cy="13" r="3.2" fill="#fff" opacity="0.28"/><circle cx="10.7" cy="11.7" r="1.1" fill="#fff" opacity="0.85"/><circle cx="19" cy="7.6" r="1" fill="#fff" opacity="0.8"/>',
+    "volume_on": '<path d="M11.5 3.6a1.6 1.6 0 0 1 2.5 1.3v14.2a1.6 1.6 0 0 1-2.5 1.3L6.8 16H3.6A1.6 1.6 0 0 1 2 14.4V9.6A1.6 1.6 0 0 1 3.6 8h3.2l4.7-4.4z" fill="url(#g)"/><path d="M16.8 8.6a4.8 4.8 0 0 1 0 6.8M19.4 6a8.4 8.4 0 0 1 0 12" fill="none" stroke="url(#g)" stroke-width="2.6" stroke-linecap="round"/>',
+    "volume_off": '<path d="M11.5 3.6a1.6 1.6 0 0 1 2.5 1.3v14.2a1.6 1.6 0 0 1-2.5 1.3L6.8 16H3.6A1.6 1.6 0 0 1 2 14.4V9.6A1.6 1.6 0 0 1 3.6 8h3.2l4.7-4.4z" fill="url(#g)"/><path d="m21.5 9.5-5 5m0-5 5 5" stroke="url(#g)" stroke-width="2.8" stroke-linecap="round"/>',
 }
 
 
-def make_svg_icon(icon_name: str, color: str, size: int = 20) -> QIcon:
-    """Render an SVG icon with the given color at high-DPI quality."""
-    if icon_name not in _ICON_PATHS:
-        return QIcon()
-    inner = _ICON_PATHS[icon_name].format(c=color)
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{inner}</svg>'
+def _shade(hex_colour: str, factor: float) -> str:
+    """Lighten (factor>1) or darken a #RRGGBB colour."""
+    value = (hex_colour or "#F5F5F7").lstrip("#")
+    if len(value) != 6:
+        return hex_colour
+    try:
+        r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return hex_colour
+    def channel(v: int) -> int:
+        if factor >= 1:
+            return min(255, int(v + (255 - v) * min(1.0, factor - 1)))
+        return max(0, int(v * factor))
+    return "#{:02X}{:02X}{:02X}".format(channel(r), channel(g), channel(b))
+
+
+def _render_icon_pixmap(inner: str, colour: str, size: int, opacity: float = 1.0) -> QPixmap:
+    light = _shade(colour, 1.35)
+    dark = _shade(colour, 0.72)
+    body = inner.format(c=colour, l=light, d=dark)
+    shadow = inner.format(c="#000000", l="#000000", d="#000000").replace(
+        "url(#g)", "#000000"
+    )
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0" stop-color="{light}"/>'
+        f'<stop offset="0.55" stop-color="{colour}"/>'
+        f'<stop offset="1" stop-color="{dark}"/>'
+        '</linearGradient></defs>'
+        f'<g transform="translate(0 0.8)" opacity="0.30">{shadow}</g>'
+        f'<g opacity="{opacity}">{body}</g>'
+        '</svg>'
+    )
     renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
-    # Render at 2x for crisp HiDPI scaling
-    px_size = size * 2
+    px_size = size * 3  # 3x for crisp HiDPI + downscale smoothness
     pixmap = QPixmap(px_size, px_size)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     renderer.render(painter)
     painter.end()
-    pixmap.setDevicePixelRatio(2.0)
-    return QIcon(pixmap)
+    pixmap.setDevicePixelRatio(3.0)
+    return pixmap
+
+
+def make_svg_icon(icon_name: str, color: str, size: int = 20) -> QIcon:
+    """Rich filled icon with gradient, depth shadow and states.
+
+    Normal = requested colour, Active/Selected = lifted shade,
+    Disabled = faded grey. All states pre-rendered so hover/press
+    never re-renders SVG on the UI thread."""
+    if icon_name not in _ICON_PATHS:
+        return QIcon()
+    inner = _ICON_PATHS[icon_name]
+    icon = QIcon()
+    icon.addPixmap(_render_icon_pixmap(inner, color, size),
+                   QIcon.Mode.Normal, QIcon.State.Off)
+    icon.addPixmap(_render_icon_pixmap(inner, _shade(color, 1.22), size),
+                   QIcon.Mode.Active, QIcon.State.Off)
+    icon.addPixmap(_render_icon_pixmap(inner, _shade(color, 1.12), size),
+                   QIcon.Mode.Selected, QIcon.State.On)
+    icon.addPixmap(_render_icon_pixmap(inner, "#8E8E93", size, opacity=0.45),
+                   QIcon.Mode.Disabled, QIcon.State.Off)
+    return icon
+
 
 
 def apply_windows_titlebar_theme(window, dark: bool) -> None:
@@ -375,6 +287,22 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         background-color: {palette['bg']};
     }}
 
+    QAbstractItemView#OmniboxPopup {{
+        background-color: {palette['panel']};
+        color: {palette['text']};
+        border: 1px solid {palette['border']};
+        border-radius: 12px;
+        padding: 6px;
+        outline: none;
+    }}
+    QAbstractItemView#OmniboxPopup::item {{
+        border-radius: 8px;
+        padding: 8px 11px;
+    }}
+    QAbstractItemView#OmniboxPopup::item:selected {{
+        background-color: {hover_bg};
+        color: {palette['text']};
+    }}
     QProgressBar#LoadProgress {{
         background-color: {palette['panel']};
         border: none;

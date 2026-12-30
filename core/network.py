@@ -15,7 +15,9 @@ from .blocking import (
     BlockingEngine,
     is_never_blocked,
     is_video_compat_allowed,
+    is_video_site,
     site_key,
+    video_compat_paused,
 )
 from .blocking import parse_filter_list as _parse_categorised_filter_list
 from .config import resource_path
@@ -65,6 +67,9 @@ class BrowserSessionPolicy:
         self.allowed_service_worker_count = 0
         self.allowed_never_block_count = 0
         self.allowed_video_compat_count = 0
+        self.allowed_video_pause_count = 0
+        # Sites where user forced blocking despite video compat.
+        self.video_force_blocking_sites: set[str] = set()
 
     def permission_decision(self, url: QUrl, feature_name: str) -> bool | None:
         return self.permission_decisions.get((origin_key(url.toString()), feature_name))
@@ -139,7 +144,7 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
         self.engine = engine or load_blocking_engine()
         self._blocked_set = set(self.engine.rules)
         self._snapshot_key = None
-        self._snapshot = (True, "standard", frozenset(), True)
+        self._snapshot = (True, "standard", frozenset(), True, True, frozenset())
 
     def _settings_snapshot(self):
         """(enabled, mode, allowlisted, force_https), cached by settings
@@ -149,6 +154,7 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
             getattr(self.settings_manager, "revision", 0),
             len(self.session_policy.session_blocking_allowlist),
             hash(frozenset(self.session_policy.session_blocking_allowlist)),
+            hash(frozenset(self.session_policy.video_force_blocking_sites)),
         )
         if key != self._snapshot_key:
             self._snapshot_key = key
@@ -157,6 +163,8 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
                 self.settings_manager.get("blocking_mode") or "standard",
                 self._allowlisted_sites(),
                 bool(self.settings_manager.get("force_https_enabled")),
+                bool(self.settings_manager.get("video_compatibility_enabled")),
+                frozenset(self.session_policy.video_force_blocking_sites),
             )
         return self._snapshot
 
@@ -198,7 +206,7 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
                 except Exception:
                     first_party = QUrl()
                 page_host = first_party.host() if first_party.isValid() else ""
-                enabled, mode, allowlisted, _force = self._settings_snapshot()
+                enabled, mode, allowlisted, _force, video_compat, video_forced = self._settings_snapshot()
                 # Media elements and service workers are playback/
                 # site machinery, never ad requests: blocking a media
                 # range request or a service-worker script can stop a
@@ -222,6 +230,13 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
                     mode=mode,
                     allowlisted_sites=allowlisted,
                 )
+                if category is not None and video_compat_paused(
+                    page_host, video_compat, video_forced
+                ):
+                    # Proven-playing state: blocking paused on video
+                    # site. Count what would have blocked, honestly.
+                    self.session_policy.allowed_video_pause_count += 1
+                    category = None
                 if category is not None:
                     page_key = BlockStatsStore.page_key(
                         first_party.toString() if first_party.isValid() else "",

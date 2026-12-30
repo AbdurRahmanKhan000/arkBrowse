@@ -61,6 +61,9 @@ NEVER_BLOCK_SUFFIXES = frozenset({
 VIDEO_SITE_SUFFIXES = frozenset({
     "youtube.com", "youtube-nocookie.com", "youtu.be",
     "vimeo.com", "dailymotion.com", "twitch.tv",
+    "netflix.com", "primevideo.com", "hotstar.com", "hulu.com",
+    "facebook.com", "instagram.com", "tiktok.com",
+    "bbc.co.uk", "cnn.com", "geo.tv", "hum.tv", "arydigital.tv",
 })
 VIDEO_COMPAT_AD_SUFFIXES = frozenset({
     "doubleclick.net", "googlesyndication.com", "googleadservices.com",
@@ -80,6 +83,38 @@ def is_video_compat_allowed(request_host: str, page_host: str) -> bool:
     return is_video_site(page_host) and _suffix_match(
         request_host, VIDEO_COMPAT_AD_SUFFIXES
     )
+
+
+# Sites whose video is predominantly H.264/AAC. Qt's prebuilt
+# WebEngine (PyPI wheel) ships without proprietary codecs, so
+# canPlayType H.264/AAC is empty on the owner's Windows diagnostics
+# (2026-12-30) and reels there can start then stop. No in-code fix
+# adds a decoder; the shield must say so honestly and offer the
+# default-browser handoff instead of claiming playback is fixed.
+H264_HEAVY_SUFFIXES = frozenset({
+    "facebook.com", "instagram.com", "tiktok.com",
+    "netflix.com", "primevideo.com", "hotstar.com",
+})
+
+
+def is_h264_heavy_site(host: str) -> bool:
+    return _suffix_match(host, H264_HEAVY_SUFFIXES)
+
+
+def video_compat_paused(page_host: str, enabled: bool, forced_sites=()) -> bool:
+    """Phase 3.2 automatic compatibility pause.
+
+    Owner evidence: Phase 2 Standard + blocking paused on
+    youtube.com played to 27:58; Phase 3/3.1 Strict + resumed
+    blocking (ad-endpoint exception only) still stopped after some
+    time on YouTube and other sites. The only state proven to play
+    is blocking paused on the video site, so recognised video sites
+    auto-pause blocking when this is enabled, unless the user
+    forced blocking for that site this session. The shield panel
+    states this honestly; nothing is silently allow-listed."""
+    if not enabled or not is_video_site(page_host):
+        return False
+    return site_key(page_host) not in set(forced_sites or ())
 
 
 def is_never_blocked(host: str) -> bool:

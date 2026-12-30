@@ -49,7 +49,14 @@ from .config import (
     THEME_PALETTES,
     resource_path,
 )
-from .blocking import CATEGORY_LABELS, BlockStatsStore, is_video_site, site_key
+from .blocking import (
+    CATEGORY_LABELS,
+    BlockStatsStore,
+    is_h264_heavy_site,
+    is_video_site,
+    site_key,
+    video_compat_paused,
+)
 from .diagnostic_log import DiagnosticLogger
 from .diagnostics import build_diagnostics_html, collect_diagnostics
 from .dialogs import SettingsDialog
@@ -231,6 +238,22 @@ class BrowserWindow(QMainWindow):
         self.load_progress.setTextVisible(False)
         self.load_progress.hide()
         root_layout.addWidget(self.load_progress)
+        # Phase 3.2 landing polish: smooth, honest progress. The bar
+        # eases toward the engine's reported percentage and never
+        # runs ahead of it (no fake 8% jump); completion fills then
+        # fades by hiding after a short beat.
+        self._progress_target = 0
+        self._progress_shown = 0.0
+        self._progress_timer = QTimer(self)
+        self._progress_timer.setInterval(16)
+        self._progress_timer.timeout.connect(self._tick_progress)
+        # Debounced preconnect: typing must stay instant; warm the
+        # typed host once the user pauses, not on every keystroke.
+        self._preconnect_timer = QTimer(self)
+        self._preconnect_timer.setSingleShot(True)
+        self._preconnect_timer.setInterval(180)
+        self._preconnect_timer.timeout.connect(self._do_preconnect)
+        self._preconnect_pending = ""
 
         self._build_find_bar()
         root_layout.addWidget(self.find_bar)
@@ -615,10 +638,23 @@ class BrowserWindow(QMainWindow):
         paused = self.blocking_paused_for_current_site()
         enabled = bool(self.settings_manager.get("adblock_enabled"))
         mode = self.settings_manager.get("blocking_mode") or "standard"
-        self.side_footer_btn.setText(
-            f"Resume blocking on {site}" if paused else f"Pause blocking on {site}"
-            if site else "Pause blocking on this site"
+        video_auto = bool(
+            host
+            and enabled
+            and not paused
+            and video_compat_paused(
+                host,
+                bool(self.settings_manager.get("video_compatibility_enabled")),
+                self.session_policy.video_force_blocking_sites,
+            )
         )
+        if video_auto:
+            self.side_footer_btn.setText(f"Block trackers on {site} anyway")
+        else:
+            self.side_footer_btn.setText(
+                f"Resume blocking on {site}" if paused else f"Pause blocking on {site}"
+                if site else "Pause blocking on this site"
+            )
         self.side_footer_btn.show()
         self.side_list.addItem(f"This page: {stats.total} blocked requests")
         for category, label in CATEGORY_LABELS.items():
@@ -630,14 +666,35 @@ class BrowserWindow(QMainWindow):
         )
         self.side_list.addItem(f"HTTPS Upgrades: {self.session_policy.https_upgraded_count}")
         if host and is_video_site(host):
+            if video_auto:
+                self.side_list.addItem(
+                    "Video compatibility ON: blocking is auto-paused on "
+                    f"{site} so playback does not stop. Trackers are "
+                    "not blocked here. Use the button below to block "
+                    "them anyway (video may stop)."
+                )
+            elif site in self.session_policy.video_force_blocking_sites:
+                self.side_list.addItem(
+                    "Video compatibility overridden: you chose to block "
+                    f"trackers on {site} this session. If video stops, "
+                    "pause blocking here."
+                )
+            else:
+                self.side_list.addItem(
+                    "Video site: ad endpoints needed by the player are "
+                    "allowed so playback does not break."
+                )
+        if host and is_h264_heavy_site(host):
             self.side_list.addItem(
-                "Video compatibility: YouTube ad endpoints are allowed "
-                "on this site so playback does not break. Other "
-                "trackers are still blocked."
+                "Codec limit: this site's video is mostly H.264/AAC, "
+                "which arkBrowse's engine cannot decode (check "
+                "arkbrowse://diagnostics). If reels stop, press "
+                "Ctrl+K and choose Open Current Page in Default "
+                "Browser — that browser has the codecs."
             )
         self.side_list.addItem(
             "Blocking: " + ("Off" if not enabled else f"{mode.capitalize()} mode")
-            + (f" — paused on {site}" if paused else "")
+            + (f" — paused on {site}" if paused else " — auto-paused (video)" if video_auto else "")
         )
         if stats.domains:
             self.side_list.addItem("--- Blocked on this page ---")
@@ -680,7 +737,30 @@ class BrowserWindow(QMainWindow):
             os.makedirs(dl_dir, exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(dl_dir))
         else:
-            self.toggle_blocking_for_current_site()
+            host = self._current_site_host()
+            site = site_key(host) if host else ""
+            if (
+                host
+                and not self.blocking_paused_for_current_site()
+                and video_compat_paused(
+                    host,
+                    bool(self.settings_manager.get("video_compatibility_enabled")),
+                    self.session_policy.video_force_blocking_sites,
+                )
+            ):
+                self.session_policy.video_force_blocking_sites.add(site)
+                self.show_toast(
+                    f"Blocking trackers on {site} anyway — video may stop"
+                )
+                view = self.active_view()
+                if view is not None:
+                    view.reload()
+                self._refresh_stats_ui()
+                if self._sidebar_open and self._sidebar_tab == "privacy":
+                    self._populate_sidebar()
+            else:
+                self.session_policy.video_force_blocking_sites.discard(site)
+                self.toggle_blocking_for_current_site()
 
     # -- Split-Screen Study View, Tab Audio & Toast --------------------------
 
@@ -891,6 +971,9 @@ class BrowserWindow(QMainWindow):
         completer = QCompleter(self._omnibox_model, self)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        completer.setMaxVisibleItems(8)
+        completer.popup().setObjectName("OmniboxPopup")
         self.omnibox.setCompleter(completer)
         self._refresh_omnibox_suggestions()
         self.omnibox.installEventFilter(self)
@@ -1289,19 +1372,38 @@ class BrowserWindow(QMainWindow):
             self._update_bookmark_star()
             self._refresh_stats_ui()
 
+    def _tick_progress(self) -> None:
+        # Ease toward the engine-reported target; never exceed it.
+        diff = self._progress_target - self._progress_shown
+        if abs(diff) < 0.6:
+            self._progress_shown = float(self._progress_target)
+            self._progress_timer.stop()
+            if self._progress_target >= 100:
+                QTimer.singleShot(140, self.load_progress.hide)
+        else:
+            self._progress_shown += diff * 0.22
+        self.load_progress.setValue(int(self._progress_shown))
+
+    def _set_progress_target(self, pct: int) -> None:
+        self._progress_target = max(0, min(100, int(pct)))
+        if self._progress_shown > self._progress_target:
+            self._progress_shown = float(self._progress_target)
+        self.load_progress.show()
+        if not self._progress_timer.isActive():
+            self._progress_timer.start()
+
     def _on_load_started(self, view: BrowserView) -> None:
         view.setProperty("ark_loading", True)
         if view is self.active_view():
             self.reload_action.setIcon(self._icon_stop)
             self.reload_action.setToolTip("Stop")
-            self.load_progress.setValue(8)
-            self.load_progress.show()
+            self._progress_shown = 0.0
+            self.load_progress.setValue(0)
+            self._set_progress_target(4)
 
     def _on_load_progress(self, view: BrowserView, pct: int) -> None:
         if view is self.active_view():
-            self.load_progress.setValue(max(8, pct))
-            if pct >= 100:
-                self.load_progress.hide()
+            self._set_progress_target(max(4, pct))
 
     def _on_load_finished(self, view: BrowserView, _ok: bool) -> None:
         view.setProperty("ark_loading", False)
@@ -1314,7 +1416,7 @@ class BrowserWindow(QMainWindow):
         if view is self.active_view():
             self.reload_action.setIcon(self._icon_reload)
             self.reload_action.setToolTip("Reload (Ctrl+R)")
-            self.load_progress.hide()
+            self._set_progress_target(100)
             self._refresh_stats_ui()
 
     def _sync_omnibox_and_security(self, qurl: QUrl, force: bool = False) -> None:
@@ -1581,6 +1683,15 @@ class BrowserWindow(QMainWindow):
         text = text.strip()
         if len(text) < 4 or " " in text:
             return
+        # Debounce: remember intent, warm once typing pauses.
+        self._preconnect_pending = text
+        self._preconnect_timer.start()
+        return
+
+    def _do_preconnect(self) -> None:
+        text = self._preconnect_pending.strip()
+        if len(text) < 4 or " " in text:
+            return
         candidate = build_navigation_url(
             text, self.settings_manager.get("default_search_engine")
         )
@@ -1616,6 +1727,8 @@ class BrowserWindow(QMainWindow):
                 "allowed_service_worker_requests": getattr(self.session_policy, "allowed_service_worker_count", 0),
                 "allowed_never_block_requests": getattr(self.session_policy, "allowed_never_block_count", 0),
                 "allowed_video_compat_requests": getattr(self.session_policy, "allowed_video_compat_count", 0),
+                "allowed_video_pause_requests": getattr(self.session_policy, "allowed_video_pause_count", 0),
+                "video_compatibility_enabled": bool(self.settings_manager.get("video_compatibility_enabled")),
                 "diagnostic_log_path": self.diagnostic_logger.path if self.diagnostic_logger.enabled else "(logging off)",
                 "diagnostic_log_tail": self.diagnostic_logger.tail(30) or "(empty)",
             }

@@ -117,6 +117,12 @@ reporting a video, captcha or speed problem.</p>
 </table>
 <button onclick="copyReport()">Copy report</button>
 <button onclick="checkEme()">Check Widevine (EME)</button>
+<p><strong>Reading the codec rows:</strong> if h264/aac say
+"not supported", Facebook/Instagram reels and other H.264 video can
+start then stop — Qt's prebuilt WebEngine may not include proprietary
+codecs. That is an engine ceiling, not a blocking bug. Options:
+sites that offer VP9/AV1 still play, pause blocking on the site, or
+open the page in your default browser (Ctrl+K).</p>
 <p>Widevine is checked only when you press the button: automatic EME
 probing on page open is one suspect in a Windows exit reported
 2026-12-30, so diagnostics must open safely first.</p>
