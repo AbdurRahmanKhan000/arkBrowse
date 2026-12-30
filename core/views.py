@@ -155,7 +155,18 @@ def apply_profile_settings(profile: QWebEngineProfile, settings_manager: Setting
     # Phase 3 Remember-me: opt-in persistent cookies + disk cache in
     # normal windows only. Default OFF = memory-only privacy promise.
     # Incognito is ALWAYS memory-only, whatever the setting says.
-    remember = bool(settings_manager.get("remember_me_enabled")) and not incognito
+    desired_remember = bool(settings_manager.get("remember_me_enabled")) and not incognito
+    # Storage/cache mode is fixed when the profile is first used.
+    # Switching an in-use ephemeral profile to persistent storage
+    # (or back) from Settings is a native-crash suspect (owner
+    # diagnostics exit, 2026-12-30, with Remember me just checked):
+    # keep the applied mode until restart, whatever the saved
+    # setting now says. Settings UI reports the pending state.
+    applied_remember = getattr(profile, "_ark_applied_remember", None)
+    if applied_remember is None:
+        applied_remember = desired_remember
+        profile._ark_applied_remember = applied_remember
+    remember = bool(applied_remember) and not incognito
     try:
         if remember:
             storage = profile_storage_path()
@@ -290,6 +301,10 @@ class ArkWebEnginePage(QWebEnginePage):
     def __init__(self, window, profile: QWebEngineProfile, parent=None):
         super().__init__(profile, parent)
         self._window = window
+        try:
+            self.renderProcessTerminated.connect(self._on_render_terminated)
+        except Exception:
+            pass
         self.featurePermissionRequested.connect(self._on_feature_permission)
         self.fullScreenRequested.connect(self._on_fullscreen_requested)
         self.authenticationRequired.connect(self._on_authentication_required)
@@ -297,6 +312,29 @@ class ArkWebEnginePage(QWebEnginePage):
             lambda _url, authenticator, _proxy: self._prompt_credentials(
                 "Proxy sign-in", authenticator
             )
+        )
+
+    # -- diagnostics logging (opt-in, sanitised) -------------------------
+    def _diag_log(self, event, **fields):
+        logger = getattr(self._window, "diagnostic_logger", None)
+        if logger is not None:
+            logger.log(event, **fields)
+
+    def javaScriptConsoleMessage(self, level, message, line_number, source_id):  # noqa: N802
+        # Only warnings/errors: enough to evidence media/player
+        # failures without logging ordinary page chatter.
+        level_name = getattr(level, "name", str(level))
+        if "Error" in level_name or "Warning" in level_name:
+            self._diag_log(
+                "console", level=level_name, message=message,
+                line=line_number, source=source_id,
+            )
+
+    def _on_render_terminated(self, status, exit_code):
+        self._diag_log(
+            "renderer_terminated",
+            status=getattr(status, "name", str(status)),
+            exit_code=exit_code, url=self.url().toString(),
         )
 
     # -- permissions -------------------------------------------------------

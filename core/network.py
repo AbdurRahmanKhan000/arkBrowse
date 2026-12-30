@@ -13,6 +13,8 @@ from .blocking import (
     FALLBACK_RULES,
     BlockStatsStore,
     BlockingEngine,
+    is_never_blocked,
+    is_video_compat_allowed,
     site_key,
 )
 from .blocking import parse_filter_list as _parse_categorised_filter_list
@@ -58,6 +60,11 @@ class BrowserSessionPolicy:
         # own, so incognito permission decisions never leak either way.
         self.permission_decisions: dict[tuple[str, str], bool] = {}
         self.last_interceptor_error: str | None = None
+        # Evidence counters for diagnostics (memory only).
+        self.allowed_media_count = 0
+        self.allowed_service_worker_count = 0
+        self.allowed_never_block_count = 0
+        self.allowed_video_compat_count = 0
 
     def permission_decision(self, url: QUrl, feature_name: str) -> bool | None:
         return self.permission_decisions.get((origin_key(url.toString()), feature_name))
@@ -192,6 +199,21 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
                     first_party = QUrl()
                 page_host = first_party.host() if first_party.isValid() else ""
                 enabled, mode, allowlisted, _force = self._settings_snapshot()
+                # Media elements and service workers are playback/
+                # site machinery, never ad requests: blocking a media
+                # range request or a service-worker script can stop a
+                # video mid-stream. Allow and count for diagnostics.
+                resource_type = info.resourceType()
+                if resource_type == QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMedia:
+                    self.session_policy.allowed_media_count += 1
+                    return
+                if resource_type == QWebEngineUrlRequestInfo.ResourceType.ResourceTypeServiceWorker:
+                    self.session_policy.allowed_service_worker_count += 1
+                    return
+                if is_never_blocked(host):
+                    self.session_policy.allowed_never_block_count += 1
+                elif is_video_compat_allowed(host, page_host):
+                    self.session_policy.allowed_video_compat_count += 1
                 category = self.engine.decide(
                     host,
                     page_host,

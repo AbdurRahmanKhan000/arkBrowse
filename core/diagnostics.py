@@ -17,7 +17,7 @@ import sys
 from .config import APP_NAME, APP_VERSION, BRAND_RED
 
 
-def collect_diagnostics(settings_manager, incognito: bool = False) -> dict:
+def collect_diagnostics(settings_manager, incognito: bool = False, extra: dict | None = None) -> dict:
     """Engine/settings facts only — safe to copy and share."""
     info: dict[str, str] = {
         "app": f"{APP_NAME} {APP_VERSION}",
@@ -41,7 +41,11 @@ def collect_diagnostics(settings_manager, incognito: bool = False) -> dict:
         "blocking_enabled": str(bool(settings_manager.get("adblock_enabled"))),
         "blocking_mode": str(settings_manager.get("blocking_mode") or "standard"),
         "accept_language": str(settings_manager.get("accept_language") or ""),
+        "diagnostic_logging": str(bool(settings_manager.get("diagnostic_logging_enabled"))),
     }
+    if extra:
+        for key, value in extra.items():
+            info[str(key)] = str(value)
     try:
         from PyQt6.QtWebEngineCore import (
             qWebEngineChromiumVersion,
@@ -106,11 +110,16 @@ reporting a video, captcha or speed problem.</p>
 <tr><td>vp9</td><td id="c-vp9">checking…</td></tr>
 <tr><td>av1</td><td id="c-av1">checking…</td></tr>
 <tr><td>aac</td><td id="c-aac">checking…</td></tr>
-<tr><td>widevine_eme</td><td id="eme">checking…</td></tr>
+<tr><td>widevine_eme</td><td id="eme">not checked (button below)</td></tr>
+<tr><td>service_worker</td><td id="sw">checking…</td></tr>
 <tr><td>timezone</td><td id="tz">checking…</td></tr>
 <tr><td>languages</td><td id="langs">checking…</td></tr>
 </table>
 <button onclick="copyReport()">Copy report</button>
+<button onclick="checkEme()">Check Widevine (EME)</button>
+<p>Widevine is checked only when you press the button: automatic EME
+probing on page open is one suspect in a Windows exit reported
+2026-12-30, so diagnostics must open safely first.</p>
 <pre id="report">{report}</pre>
 <script>
 var v=document.createElement('video');
@@ -126,12 +135,19 @@ Intl.DateTimeFormat().resolvedOptions().timeZone||'unknown';
 document.getElementById('langs').textContent=
 (navigator.languages||[]).join(', ');
 function setEme(t){{document.getElementById('eme').textContent=t;}}
+function checkEme(){{
+setEme('checking…');
+try{{
 if(navigator.requestMediaKeySystemAccess){{
 navigator.requestMediaKeySystemAccess('com.widevine.alpha',
 [{{initDataTypes:['cenc'],videoCapabilities:[{{contentType:'video/mp4; codecs="avc1.640028"'}}]}}])
 .then(function(){{setEme('available');}})
-.catch(function(){{setEme('not available');}});
+.catch(function(e){{setEme('not available ('+(e&&e.name?e.name:'error')+')');}});
 }}else{{setEme('not available (no EME API)');}}
+}}catch(e){{setEme('error ('+(e&&e.name?e.name:'unknown')+')');}}
+}}
+document.getElementById('sw').textContent=
+('serviceWorker' in navigator)?(navigator.serviceWorker.controller?'controlled':'supported, not controlling'):'not supported';
 function copyReport(){{
 var extra='\\nuser_agent: '+navigator.userAgent
 +'\\nh264: '+document.getElementById('c-h264').textContent
@@ -139,6 +155,7 @@ var extra='\\nuser_agent: '+navigator.userAgent
 +'\\nav1: '+document.getElementById('c-av1').textContent
 +'\\naac: '+document.getElementById('c-aac').textContent
 +'\\nwidevine_eme: '+document.getElementById('eme').textContent
++'\\nservice_worker: '+document.getElementById('sw').textContent
 +'\\ntimezone: '+document.getElementById('tz').textContent;
 var t=document.getElementById('report').textContent+extra;
 if(navigator.clipboard){{navigator.clipboard.writeText(t);}}

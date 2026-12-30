@@ -156,6 +156,7 @@ class SettingsManager:
             "autoplay_requires_user_gesture",
             "remember_me_enabled",
             "hardware_video_acceleration",
+            "diagnostic_logging_enabled",
         }:
             return isinstance(value, bool)
         if key == "blocking_mode":

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QIcon, QPainter, QPainterPath, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -51,16 +52,22 @@ def _card(title: str) -> tuple[QFrame, QVBoxLayout]:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings_manager: SettingsManager, on_apply, parent=None, on_clear_data=None, on_diagnostics=None):
+    def __init__(self, settings_manager: SettingsManager, on_apply, parent=None, on_clear_data=None, on_diagnostics=None, active_state=None):
         super().__init__(parent)
         self.settings_manager = settings_manager
         self.on_apply = on_apply
         self._on_clear_data = on_clear_data
         self._on_diagnostics = on_diagnostics
+        # What this running process actually applied at startup, so
+        # restart-only settings can say "saved, restart to apply"
+        # instead of looking already active.
+        self.active_state = dict(active_state or {})
+        self._initial_remember = bool(settings_manager.get("remember_me_enabled"))
+        self._initial_hardware = bool(settings_manager.get("hardware_video_acceleration"))
 
         self.setWindowTitle(f"{APP_NAME} Settings")
-        self.setMinimumSize(500, 560)
-        self.resize(540, 700)
+        self.setMinimumSize(560, 560)
+        self.resize(620, 720)
         icon_path = resource_path("icon_512.png")
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
@@ -109,7 +116,12 @@ class SettingsDialog(QDialog):
         scroll.setObjectName("SettingsScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # Owner screenshot 2026-12-30: long checkbox labels were
+        # clipped at the right edge. No horizontal scrolling; labels
+        # are short with wrapped hints below them instead.
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
+        body.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 6, 0)
         layout.setSpacing(14)
@@ -190,7 +202,7 @@ class SettingsDialog(QDialog):
 
         # Privacy & compatibility
         card, card_layout = _card("Privacy & Compatibility")
-        self.javascript_check = QCheckBox("Allow JavaScript (required by most modern sites)")
+        self.javascript_check = QCheckBox("Allow JavaScript")
         self.javascript_check.setChecked(bool(settings_manager.get("javascript_enabled")))
         card_layout.addWidget(self.javascript_check)
         self.autoplay_check = QCheckBox("Require a click before media can autoplay")
@@ -198,22 +210,46 @@ class SettingsDialog(QDialog):
             bool(settings_manager.get("autoplay_requires_user_gesture"))
         )
         card_layout.addWidget(self.autoplay_check)
-        self.remember_check = QCheckBox(
-            "Remember me — keep cookies and cache between restarts "
-            "(faster, fewer captchas; normal windows only, restart to apply)"
+        self.remember_check = QCheckBox("Remember me")
+        remember_hint = QLabel(
+            "Keep cookies and cache between restarts (faster, fewer "
+            "captchas). Normal windows only; restart arkBrowse to apply."
         )
+        remember_hint.setWordWrap(True)
+        remember_hint.setObjectName("HintLabel")
         self.remember_check.setChecked(
             bool(settings_manager.get("remember_me_enabled"))
         )
         card_layout.addWidget(self.remember_check)
-        self.hardware_video_check = QCheckBox(
-            "Hardware video acceleration (restart arkBrowse to apply; "
-            "turn off if videos stop or stutter)"
+        card_layout.addWidget(remember_hint)
+        self.hardware_video_check = QCheckBox("Hardware video acceleration")
+        hardware_hint = QLabel(
+            "Restart arkBrowse to apply. Turn off if videos stop or stutter."
         )
+        hardware_hint.setWordWrap(True)
+        hardware_hint.setObjectName("HintLabel")
         self.hardware_video_check.setChecked(
             bool(settings_manager.get("hardware_video_acceleration"))
         )
         card_layout.addWidget(self.hardware_video_check)
+        card_layout.addWidget(hardware_hint)
+        self.diagnostic_logging_check = QCheckBox("Diagnostic log (for troubleshooting)")
+        self.diagnostic_logging_check.setChecked(
+            bool(settings_manager.get("diagnostic_logging_enabled"))
+        )
+        card_layout.addWidget(self.diagnostic_logging_check)
+        logging_hint = QLabel(
+            "Off by default. When on, sanitised load/console/media events "
+            "are appended to diagnostics.log beside your settings. "
+            "No page content, cookies or full URLs; never uploaded."
+        )
+        logging_hint.setWordWrap(True)
+        logging_hint.setObjectName("HintLabel")
+        card_layout.addWidget(logging_hint)
+        self.restart_status_label = QLabel(self._restart_status_text())
+        self.restart_status_label.setWordWrap(True)
+        self.restart_status_label.setObjectName("HintLabel")
+        card_layout.addWidget(self.restart_status_label)
         action_row = QHBoxLayout()
         self.clear_data_btn = QPushButton("Clear cookies and cache")
         self.clear_data_btn.clicked.connect(self._clear_data)
@@ -261,6 +297,23 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
 
+    def _restart_status_text(self) -> str:
+        saved_remember = bool(self.settings_manager.get("remember_me_enabled"))
+        saved_hardware = bool(self.settings_manager.get("hardware_video_acceleration"))
+        active_remember = self.active_state.get("remember_me_active", saved_remember)
+        active_hardware = self.active_state.get("hardware_video_active", saved_hardware)
+        pending = []
+        if bool(active_remember) != saved_remember:
+            pending.append("Remember me")
+        if bool(active_hardware) != saved_hardware:
+            pending.append("Hardware video acceleration")
+        if pending:
+            return (
+                "Saved but not active yet: " + ", ".join(pending)
+                + ". Restart arkBrowse to apply."
+            )
+        return "Restart-only settings shown above match this running session."
+
     def _remove_allowlisted_site(self) -> None:
         row = self.allowlist_widget.currentRow()
         if row >= 0:
@@ -274,9 +327,14 @@ class SettingsDialog(QDialog):
             )
 
     def _open_diagnostics(self) -> None:
+        # Owner crash report 2026-12-30: clicking this exited the app
+        # on Windows. Never create a WebEngine tab from inside the
+        # modal dialog's button handler: close the dialog first and
+        # defer to the next event-loop turn, after exec() unwinds.
         if callable(self._on_diagnostics):
+            callback = self._on_diagnostics
             self.reject()
-            self._on_diagnostics()
+            QTimer.singleShot(0, callback)
 
     def _save(self) -> None:
         if self.startpage_check.isChecked():
@@ -323,6 +381,10 @@ class SettingsDialog(QDialog):
             "hardware_video_acceleration",
             self.hardware_video_check.isChecked(),
         )
+        self.settings_manager.set(
+            "diagnostic_logging_enabled",
+            self.diagnostic_logging_check.isChecked(),
+        )
         if not self.settings_manager.save():
             QMessageBox.critical(
                 self,
@@ -332,5 +394,16 @@ class SettingsDialog(QDialog):
             )
             return
 
+        restart_needed = (
+            self.remember_check.isChecked() != self._initial_remember
+            or self.hardware_video_check.isChecked() != self._initial_hardware
+        )
         self.on_apply()
         self.accept()
+        if restart_needed:
+            QMessageBox.information(
+                self.parent(),
+                "Restart arkBrowse",
+                "Remember me / hardware video acceleration were saved. "
+                "Restart arkBrowse for them to take effect.",
+            )

@@ -12,7 +12,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
 
 try:
+    from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QApplication, QScrollArea
+    from PyQt6.QtWebEngineWidgets import QWebEngineView  # noqa: F401
+
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
     _app = QApplication.instance() or QApplication(["arkbrowse-test-ui"])
     _app.arkbrowse_windows = getattr(_app, "arkbrowse_windows", [])
@@ -49,7 +53,7 @@ class BrandTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_QT, "PyQt6 unavailable")
 class StartPageTests(unittest.TestCase):
-    def test_red_logo_bookmarks_and_live_pills(self):
+    def test_red_logo_no_favourites_and_live_pills(self):
         from core.config import THEME_PALETTES
         from core.startpage import build_start_page_html
 
@@ -60,9 +64,9 @@ class StartPageTests(unittest.TestCase):
             blocked_count=7, https_count=2,
         )
         self.assertIn("data:image/png;base64", html)  # real red shield
-        self.assertIn("Favourites", html)
-        self.assertIn("https://github.com", html)
-        self.assertIn("&lt;b&gt;x&lt;/b&gt;", html)  # escaped
+        # Owner direction 2026-12-30: no favourite-site blocks.
+        self.assertNotIn("Favourites", html)
+        self.assertNotIn("https://github.com", html)
         self.assertIn('id="ark-pill-blocked"', html)
         self.assertIn("7 blocked requests", html)
         self.assertIn('id="ark-pill-https"', html)

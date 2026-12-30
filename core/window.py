@@ -50,6 +50,7 @@ from .config import (
     resource_path,
 )
 from .blocking import CATEGORY_LABELS, BlockStatsStore, is_video_site, site_key
+from .diagnostic_log import DiagnosticLogger
 from .diagnostics import build_diagnostics_html, collect_diagnostics
 from .dialogs import SettingsDialog
 from .network import (
@@ -167,6 +168,11 @@ class BrowserWindow(QMainWindow):
         self._session_history: list[str] = []
         self._preconnected_hosts: set[str] = set()
         self._tab_last_active: dict[int, float] = {}
+        self._audible_view_ids: set[int] = set()
+        self.diagnostic_logger = DiagnosticLogger(settings_manager)
+        # Restart-only settings as applied by THIS process.
+        self._active_remember_me = bool(settings_manager.get("remember_me_enabled")) and not incognito
+        self._active_hardware_video = bool(settings_manager.get("hardware_video_acceleration"))
 
         if session_policy is None:
             if incognito:
@@ -207,6 +213,11 @@ class BrowserWindow(QMainWindow):
                 )
                 self.profile.setUrlRequestInterceptor(self.interceptor)
         apply_profile_settings(self.profile, self.settings_manager, incognito=self.incognito)
+        # Active mode is what the profile actually applied (a saved
+        # Remember-me change waits for restart; see views.py).
+        self._active_remember_me = bool(
+            getattr(self.profile, "_ark_applied_remember", False)
+        ) and not incognito
 
         # --- Root container with progress bar, find bar, main splitter, and sidebar ---
         root_widget = QWidget()
@@ -770,6 +781,8 @@ class BrowserWindow(QMainWindow):
             )
 
     def _on_tab_audible_changed(self, view: BrowserView, audible: bool) -> None:
+        if audible:
+            self._audible_view_ids.add(id(view))
         if hasattr(view, "_tab_audio_btn"):
             if audible or view.page().isAudioMuted():
                 view._tab_audio_btn.show()
@@ -1028,6 +1041,7 @@ class BrowserWindow(QMainWindow):
             ("Reset Zoom (100%)", "Ctrl+0", self._reset_zoom),
             ("Open Settings", "", self._open_settings),
             ("Open Diagnostics (video / captcha / speed)", "", self.open_diagnostics),
+            ("Open Current Page in Default Browser", "", self.open_current_in_default_browser),
             (
                 f"Toggle AdBlock ({'On' if self.settings_manager.get('adblock_enabled') else 'Off'})",
                 "",
@@ -1291,6 +1305,12 @@ class BrowserWindow(QMainWindow):
 
     def _on_load_finished(self, view: BrowserView, _ok: bool) -> None:
         view.setProperty("ark_loading", False)
+        self.diagnostic_logger.log(
+            "load_finished", ok=bool(_ok), url=view.url().toString(),
+            blocked_session=self.session_policy.blocked_count,
+            allowed_media=getattr(self.session_policy, "allowed_media_count", 0),
+            allowed_video_compat=getattr(self.session_policy, "allowed_video_compat_count", 0),
+        )
         if view is self.active_view():
             self.reload_action.setIcon(self._icon_reload)
             self.reload_action.setToolTip("Reload (Ctrl+R)")
@@ -1578,15 +1598,50 @@ class BrowserWindow(QMainWindow):
         )
 
     def open_diagnostics(self) -> None:
-        theme_name = self.settings_manager.get("theme_name")
-        palette = THEME_PALETTES.get(theme_name, THEME_PALETTES["Obsidian Dark"])
-        info = collect_diagnostics(self.settings_manager, incognito=self.incognito)
-        view = self.add_tab(focus=True)
-        view._ark_start_page = False
-        view._ark_diagnostics = True
-        view.setHtml(
-            build_diagnostics_html(info, palette), QUrl("arkbrowse://diagnostics")
-        )
+        """Open diagnostics; never let it take the app down.
+
+        Owner crash report 2026-12-30 (Windows): clicking diagnostics
+        exited arkBrowse. The Settings route now defers past the
+        modal dialog, Widevine probing is button-initiated, and any
+        Python-side failure here is caught, logged and toasted.
+        """
+        try:
+            theme_name = self.settings_manager.get("theme_name")
+            palette = THEME_PALETTES.get(theme_name, THEME_PALETTES["Obsidian Dark"])
+            extra = {
+                "remember_me_active_this_session": self._active_remember_me,
+                "hardware_video_active_this_session": self._active_hardware_video,
+                "blocked_session_total": self.session_policy.blocked_count,
+                "allowed_media_requests": getattr(self.session_policy, "allowed_media_count", 0),
+                "allowed_service_worker_requests": getattr(self.session_policy, "allowed_service_worker_count", 0),
+                "allowed_never_block_requests": getattr(self.session_policy, "allowed_never_block_count", 0),
+                "allowed_video_compat_requests": getattr(self.session_policy, "allowed_video_compat_count", 0),
+                "diagnostic_log_path": self.diagnostic_logger.path if self.diagnostic_logger.enabled else "(logging off)",
+                "diagnostic_log_tail": self.diagnostic_logger.tail(30) or "(empty)",
+            }
+            info = collect_diagnostics(
+                self.settings_manager, incognito=self.incognito, extra=extra
+            )
+            view = self.add_tab(focus=True)
+            view._ark_start_page = False
+            view._ark_diagnostics = True
+            view.setHtml(
+                build_diagnostics_html(info, palette), QUrl("arkbrowse://diagnostics")
+            )
+            self.diagnostic_logger.log("diagnostics_opened")
+        except Exception as exc:  # diagnostics must never crash the app
+            self.diagnostic_logger.log("diagnostics_failed", error=str(exc))
+            self.show_toast(f"Diagnostics could not open: {exc}")
+
+    def open_current_in_default_browser(self) -> None:
+        """Legitimate handoff when a site restricts embedded clients."""
+        view = self.active_view()
+        url = view.url() if view is not None else QUrl()
+        if url.scheme().lower() in ("http", "https") and url.host():
+            QDesktopServices.openUrl(url)
+            self.show_toast("Opened in your default browser")
+        else:
+            self.show_toast("Only web pages can open in the default browser")
 
     def clear_browsing_data(self) -> None:
         """Clear cookies/cache for this profile (both modes)."""
@@ -1629,6 +1684,10 @@ class BrowserWindow(QMainWindow):
                 continue
             if now - last < idle_after_seconds:
                 continue
+            if id(view) in self._audible_view_ids:
+                continue
+            if is_video_site(view.url().host()):
+                continue
             try:
                 if view.page().recentlyAudible():
                     continue
@@ -1641,7 +1700,14 @@ class BrowserWindow(QMainWindow):
         return discarded
 
     def _open_settings(self) -> None:
-        dialog = SettingsDialog(self.settings_manager, on_apply=self._on_settings_applied, parent=self, on_clear_data=self.clear_browsing_data, on_diagnostics=self.open_diagnostics)
+        dialog = SettingsDialog(
+            self.settings_manager, on_apply=self._on_settings_applied, parent=self,
+            on_clear_data=self.clear_browsing_data, on_diagnostics=self.open_diagnostics,
+            active_state={
+                "remember_me_active": self._active_remember_me,
+                "hardware_video_active": self._active_hardware_video,
+            },
+        )
         dialog.exec()
 
     def _on_settings_applied(self) -> None:

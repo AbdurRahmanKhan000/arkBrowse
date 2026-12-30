@@ -85,34 +85,6 @@ def _brand_icon_base64() -> str:
     return _BRAND_ICON_CACHE
 
 
-def _bookmarks_html(bookmarks, incognito: bool) -> str:
-    """Favourite tiles on the new-tab page. Hidden in incognito so a
-    private window never displays the normal profile's bookmarks."""
-    if incognito or not bookmarks:
-        return ""
-    tiles = []
-    for bm in bookmarks[:8]:
-        if not isinstance(bm, dict):
-            continue
-        url = str(bm.get("url", ""))
-        title = str(bm.get("title", "") or url)
-        if not validate_stored_url(url):
-            continue
-        host = QUrl(url).host()
-        monogram = html_lib.escape((title.strip()[:1] or host[:1] or "?").upper())
-        tiles.append(
-            f'<a class="tile" href="{html_lib.escape(url, quote=True)}" '
-            f'title="{html_lib.escape(url, quote=True)}">'
-            f'<span class="tile-mark">{monogram}</span>'
-            f'<span class="tile-title">{html_lib.escape(title[:24])}</span></a>'
-        )
-    if not tiles:
-        return ""
-    return (
-        '<div class="favourites-label">Favourites</div>'
-        '<div class="favourites">' + "".join(tiles) + "</div>"
-    )
-
 
 def build_start_page_html(
     palette: dict,
@@ -123,7 +95,7 @@ def build_start_page_html(
     https_count: int = 0,
 ) -> str:
     """Apple-like start page: centred red shield, quiet typography,
-    soft search pill, live privacy pills, favourite tiles."""
+    soft search pill and live privacy pills."""
     accent = INCOGNITO_ACCENT if incognito else palette["accent"]
     icon_b64 = _brand_icon_base64()
     icon_html = (
@@ -141,7 +113,10 @@ def build_start_page_html(
     parsed = QUrl(engine_url)
     if parsed.scheme() in ("http", "https") and parsed.host():
         engine_origin = f"{parsed.scheme()}://{parsed.host()}"
-    favourites = _bookmarks_html(bookmarks, incognito)
+    # Owner direction 2026-12-30: no favourite-site blocks on the
+    # start page (not professional). Bookmarks live in the sidebar
+    # and omnibox suggestions; the parameter stays for API compat.
+    _ = bookmarks
 
     return f"""<!DOCTYPE html>
 <html lang="en" dir="ltr">
@@ -224,35 +199,6 @@ def build_start_page_html(
   .incognito-note {{
     color: {accent}; margin-top: 16px; font-size: 12.5px; font-weight: 600;
   }}
-  .favourites-label {{
-    margin-top: 38px; font-size: 12px; font-weight: 600;
-    letter-spacing: 0.6px; text-transform: uppercase; color: {palette['text_dim']};
-  }}
-  .favourites {{
-    display: flex; gap: 14px; margin-top: 14px;
-    flex-wrap: wrap; justify-content: center; max-width: 760px;
-  }}
-  .tile {{
-    width: 92px; padding: 16px 6px 12px; text-align: center;
-    text-decoration: none; color: {palette['text']};
-    background: {palette['panel']}; border: 1px solid {palette['border']};
-    border-radius: 18px;
-    transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
-  }}
-  .tile:hover {{
-    transform: translateY(-2px); border-color: {accent};
-    background: {palette['elevated']};
-  }}
-  .tile-mark {{
-    display: flex; align-items: center; justify-content: center;
-    width: 42px; height: 42px; margin: 0 auto 9px; border-radius: 12px;
-    background: {palette['elevated']}; color: {accent};
-    font-size: 18px; font-weight: 700;
-  }}
-  .tile-title {{
-    display: block; font-size: 12px; font-weight: 500;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }}
   .shortcuts-hint {{
     margin-top: 34px; font-size: 11.5px; color: {palette['text_dim']};
   }}
@@ -292,7 +238,6 @@ def build_start_page_html(
       <span class="pill"><span class="dot"></span><span id="ark-pill-https">{https_count} HTTPS upgrades</span></span>
     </div>
     {incognito_note}
-    {favourites}
     <div class="shortcuts-hint">
       <kbd>Ctrl+K</kbd> Commands &nbsp;&middot;&nbsp;
       <kbd>Ctrl+B</kbd> Sidebar &nbsp;&middot;&nbsp;
