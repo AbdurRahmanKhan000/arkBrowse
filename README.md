@@ -33,11 +33,7 @@
 
 <br/>
 
-### Showcase video
 
-<p align="center">
-  <a href="docs/screenshots/arkBrowse-showcase.mp4">▶ Watch the arkBrowse showcase video</a>
-</p>
 
 ## About
 
