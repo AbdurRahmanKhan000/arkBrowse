@@ -51,10 +51,12 @@ def _card(title: str) -> tuple[QFrame, QVBoxLayout]:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings_manager: SettingsManager, on_apply, parent=None):
+    def __init__(self, settings_manager: SettingsManager, on_apply, parent=None, on_clear_data=None, on_diagnostics=None):
         super().__init__(parent)
         self.settings_manager = settings_manager
         self.on_apply = on_apply
+        self._on_clear_data = on_clear_data
+        self._on_diagnostics = on_diagnostics
 
         self.setWindowTitle(f"{APP_NAME} Settings")
         self.setMinimumSize(500, 560)
@@ -196,11 +198,38 @@ class SettingsDialog(QDialog):
             bool(settings_manager.get("autoplay_requires_user_gesture"))
         )
         card_layout.addWidget(self.autoplay_check)
+        self.remember_check = QCheckBox(
+            "Remember me — keep cookies and cache between restarts "
+            "(faster, fewer captchas; normal windows only, restart to apply)"
+        )
+        self.remember_check.setChecked(
+            bool(settings_manager.get("remember_me_enabled"))
+        )
+        card_layout.addWidget(self.remember_check)
+        self.hardware_video_check = QCheckBox(
+            "Hardware video acceleration (restart arkBrowse to apply; "
+            "turn off if videos stop or stutter)"
+        )
+        self.hardware_video_check.setChecked(
+            bool(settings_manager.get("hardware_video_acceleration"))
+        )
+        card_layout.addWidget(self.hardware_video_check)
+        action_row = QHBoxLayout()
+        self.clear_data_btn = QPushButton("Clear cookies and cache")
+        self.clear_data_btn.clicked.connect(self._clear_data)
+        action_row.addWidget(self.clear_data_btn)
+        self.diagnostics_btn = QPushButton("Open diagnostics")
+        self.diagnostics_btn.clicked.connect(self._open_diagnostics)
+        action_row.addWidget(self.diagnostics_btn)
+        action_row.addStretch(1)
+        card_layout.addLayout(action_row)
         privacy_note = QLabel(
-            "Browsing history, cookies, cache, and form data are kept in "
-            "memory only and discarded when arkBrowse closes. Files you "
-            "download are saved where you choose; the downloads list "
-            "itself is memory-only."
+            "With Remember me off, history, cookies, cache and form "
+            "data are memory-only and discarded when arkBrowse closes. "
+            "With it on, cookies/cache are kept in your arkBrowse "
+            "profile folder so sites load faster and challenge you "
+            "less. Incognito is always memory-only. Downloads are "
+            "saved where you choose."
         )
         privacy_note.setWordWrap(True)
         privacy_note.setObjectName("HintLabel")
@@ -236,6 +265,18 @@ class SettingsDialog(QDialog):
         row = self.allowlist_widget.currentRow()
         if row >= 0:
             self.allowlist_widget.takeItem(row)
+
+    def _clear_data(self) -> None:
+        if callable(self._on_clear_data):
+            self._on_clear_data()
+            QMessageBox.information(
+                self, "Cleared", "Cookies and cache were cleared."
+            )
+
+    def _open_diagnostics(self) -> None:
+        if callable(self._on_diagnostics):
+            self.reject()
+            self._on_diagnostics()
 
     def _save(self) -> None:
         if self.startpage_check.isChecked():
@@ -274,6 +315,13 @@ class SettingsDialog(QDialog):
         self.settings_manager.set("javascript_enabled", self.javascript_check.isChecked())
         self.settings_manager.set(
             "autoplay_requires_user_gesture", self.autoplay_check.isChecked()
+        )
+        self.settings_manager.set(
+            "remember_me_enabled", self.remember_check.isChecked()
+        )
+        self.settings_manager.set(
+            "hardware_video_acceleration",
+            self.hardware_video_check.isChecked(),
         )
         if not self.settings_manager.save():
             QMessageBox.critical(

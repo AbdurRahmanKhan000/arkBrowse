@@ -6,7 +6,7 @@ import os
 import sys
 
 APP_NAME = "arkBrowse"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 ORG_NAME = "arkBrowse"
 SETTINGS_VERSION = 3
 
@@ -21,6 +21,34 @@ DEFAULT_USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/140.0.0.0 Safari/537.36"
 )
+
+
+def build_user_agent(chromium_version: str = "", platform: str | None = None) -> str:
+    """Chrome-style UA aligned to the real QtWebEngine Chromium major.
+
+    Phase 3: a UA claiming a different Chrome major (or a different OS)
+    than the engine underneath is an inconsistency sites such as
+    reCAPTCHA/YouTube can see. QtWebEngine 6.11 ships Chromium
+    140.0.7339.225, so Chrome/140 was already aligned on Windows; this
+    builder keeps it aligned across engine updates and platforms.
+    Reduced-UA form (Chrome/140.0.0.0) matches modern Chrome.
+    """
+    major = "140"
+    if chromium_version:
+        head = str(chromium_version).split(".", 1)[0].strip()
+        if head.isdigit():
+            major = head
+    plat = platform if platform is not None else sys.platform
+    if plat.startswith("win"):
+        os_part = "Windows NT 10.0; Win64; x64"
+    elif plat == "darwin":
+        os_part = "Macintosh; Intel Mac OS X 10_15_7"
+    else:
+        os_part = "X11; Linux x86_64"
+    return (
+        f"Mozilla/5.0 ({os_part}) AppleWebKit/537.36 "
+        f"(KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+    )
 
 DEFAULT_BOOKMARKS = [
     {"title": "GitHub", "url": "https://github.com"},
@@ -43,6 +71,14 @@ DEFAULT_SETTINGS = {
     "force_https_enabled": True,
     "javascript_enabled": True,
     "autoplay_requires_user_gesture": True,
+    # Phase 3: opt-in persistent cookies/cache (normal windows only).
+    # Default OFF keeps the memory-only privacy promise; incognito is
+    # always memory-only regardless of this setting.
+    "remember_me_enabled": False,
+    # Phase 3: accelerated video decode was forced on in the UI round
+    # and video stops were then reported on Windows. Safe default OFF
+    # (software decode); user can enable and restart to compare.
+    "hardware_video_acceleration": False,
     "accept_language": DEFAULT_ACCEPT_LANGUAGE,
     "bookmarks": list(DEFAULT_BOOKMARKS),
 }
@@ -168,3 +204,13 @@ def settings_file_path() -> str:
             "XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config")
         )
     return os.path.join(base, APP_NAME, "settings.json")
+
+
+def profile_storage_path() -> str:
+    """Persistent profile dir for opt-in Remember-me mode.
+
+    Beside settings.json (%APPDATA%\\arkBrowse\\profile on Windows).
+    Only used when remember_me_enabled is on in a normal window;
+    incognito never touches it.
+    """
+    return os.path.join(os.path.dirname(settings_file_path()), "profile")

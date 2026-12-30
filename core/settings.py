@@ -154,6 +154,8 @@ class SettingsManager:
             "force_https_enabled",
             "javascript_enabled",
             "autoplay_requires_user_gesture",
+            "remember_me_enabled",
+            "hardware_video_acceleration",
         }:
             return isinstance(value, bool)
         if key == "blocking_mode":

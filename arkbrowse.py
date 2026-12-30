@@ -60,12 +60,16 @@ from core.window import BrowserWindow
 
 
 def main() -> int:
-    # GPU rasterisation for page rendering/scrolling. Only set when the
-    # user/environment has not chosen flags themselves.
-    os.environ.setdefault(
-        "QTWEBENGINE_CHROMIUM_FLAGS",
-        "--enable-gpu-rasterization --enable-accelerated-video-decode",
-    )
+    # GPU rasterisation for rendering/scrolling. Accelerated video
+    # decode only when the user enabled it in Settings (Phase 3: it
+    # was forced on in the UI round and video stops were then
+    # reported; safe default is software decode). Flags apply at
+    # engine start, so toggling needs an arkBrowse restart.
+    settings_manager = SettingsManager()
+    flags = "--enable-gpu-rasterization"
+    if settings_manager.get("hardware_video_acceleration"):
+        flags += " --enable-accelerated-video-decode"
+    os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", flags)
     QApplication.setApplicationName(APP_NAME)
     QApplication.setOrganizationName(ORG_NAME)
     QApplication.setApplicationVersion(APP_VERSION)
@@ -86,7 +90,6 @@ def main() -> int:
 
     app.aboutToQuit.connect(_shutdown_cleanup)
 
-    settings_manager = SettingsManager()
     window = BrowserWindow(settings_manager, incognito=False)
     app.arkbrowse_windows.append(window)
     window.show()

@@ -34,6 +34,30 @@ MODE_CATEGORIES = {
     "standard": frozenset({"ads", "trackers"}),
     "strict": frozenset({"ads", "trackers", "social", "strict"}),
 }
+# Phase 3 never-block list: video playback and human-verification
+# infrastructure must never be blocked, even if a future filter rule
+# matches a parent domain. Blocking googlevideo/ytimg breaks YouTube
+# playback; blocking recaptcha/gstatic breaks the captcha itself and
+# makes sites challenge more. Suffix match (host == entry or ends
+# with "." + entry).
+NEVER_BLOCK_SUFFIXES = frozenset({
+    # YouTube / video delivery
+    "youtube.com", "youtube-nocookie.com", "youtu.be",
+    "googlevideo.com", "ytimg.com", "youtubei.googleapis.com",
+    # reCAPTCHA / Google verification infrastructure
+    "recaptcha.net", "gstatic.com", "www.google.com",
+    "accounts.google.com", "apis.google.com",
+})
+
+
+def is_never_blocked(host: str) -> bool:
+    host = normalise_host(host)
+    return any(
+        host == suffix or host.endswith("." + suffix)
+        for suffix in NEVER_BLOCK_SUFFIXES
+    )
+
+
 CATEGORY_LABELS = {
     "ads": "Ads",
     "trackers": "Trackers",
@@ -203,6 +227,8 @@ class BlockingEngine:
     ) -> str | None:
         """Return the blocked category, or None to allow the request."""
         if not enabled or is_main_frame or not request_host:
+            return None
+        if is_never_blocked(request_host):
             return None
         if page_host and site_key(page_host) in allowlisted_sites:
             return None

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from PyQt6.QtCore import (
     QCoreApplication,
+    QStringListModel,
     QEasingCurve,
     QEvent,
     QPropertyAnimation,
@@ -19,6 +20,7 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QCompleter,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -48,6 +50,7 @@ from .config import (
     resource_path,
 )
 from .blocking import CATEGORY_LABELS, BlockStatsStore, site_key
+from .diagnostics import build_diagnostics_html, collect_diagnostics
 from .dialogs import SettingsDialog
 from .network import (
     AdBlockInterceptor,
@@ -159,6 +162,11 @@ class BrowserWindow(QMainWindow):
         self._devtools_target: BrowserView | None = None
         self._active_pane = "main"  # "main" (tab) or "split"
         self._omnibox_last_synced = ""
+        # Phase 3: session history for omnibox suggestions. Memory
+        # only in this window; never written unless the user bookmarks.
+        self._session_history: list[str] = []
+        self._preconnected_hosts: set[str] = set()
+        self._tab_last_active: dict[int, float] = {}
 
         if session_policy is None:
             if incognito:
@@ -273,6 +281,12 @@ class BrowserWindow(QMainWindow):
         self._stats_timer.setInterval(700)
         self._stats_timer.timeout.connect(self._refresh_stats_ui)
         self._stats_timer.start()
+        # Phase 3: discard long-idle background tabs to free RAM.
+        # Chromium reloads a discarded tab when it is selected again.
+        self._idle_timer = QTimer(self)
+        self._idle_timer.setInterval(60_000)
+        self._idle_timer.timeout.connect(self._discard_idle_tabs)
+        self._idle_timer.start()
 
         if initial_url is not None and initial_url.isValid() and initial_url.toString():
             self.add_tab(url=initial_url, focus=True)
@@ -853,6 +867,13 @@ class BrowserWindow(QMainWindow):
         self.omnibox.setPlaceholderText("Search or enter a website address (Ctrl+L)")
         self.omnibox.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.omnibox.returnPressed.connect(self._navigate_from_omnibox)
+        self.omnibox.textChanged.connect(self._on_omnibox_text_changed)
+        self._omnibox_model = QStringListModel(self)
+        completer = QCompleter(self._omnibox_model, self)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.omnibox.setCompleter(completer)
+        self._refresh_omnibox_suggestions()
         self.omnibox.installEventFilter(self)
         toolbar.addWidget(self.omnibox)
 
@@ -1000,6 +1021,7 @@ class BrowserWindow(QMainWindow):
             ("Zoom Out", "Ctrl+-", lambda: self._adjust_zoom(-0.1)),
             ("Reset Zoom (100%)", "Ctrl+0", self._reset_zoom),
             ("Open Settings", "", self._open_settings),
+            ("Open Diagnostics (video / captcha / speed)", "", self.open_diagnostics),
             (
                 f"Toggle AdBlock ({'On' if self.settings_manager.get('adblock_enabled') else 'Off'})",
                 "",
@@ -1236,6 +1258,12 @@ class BrowserWindow(QMainWindow):
     def _on_url_changed(self, view: BrowserView, qurl: QUrl) -> None:
         if qurl.scheme().lower() in ("http", "https", "ftp", "file"):
             view._ark_start_page = False
+            self._note_tab_active(view)
+            url_str = qurl.toString()
+            if url_str and url_str not in self._session_history:
+                self._session_history.insert(0, url_str)
+                del self._session_history[200:]
+                self._refresh_omnibox_suggestions()
         if view is self.current_view() and self._active_pane == "main":
             self._sync_omnibox_and_security(qurl)
             self._update_bookmark_star()
@@ -1385,6 +1413,9 @@ class BrowserWindow(QMainWindow):
         if text in (NEW_TAB_URL, "arkbrowse:newtab"):
             self._show_start_page(view)
             return
+        if text in ("arkbrowse://diagnostics", "arkbrowse:diagnostics"):
+            self.open_diagnostics()
+            return
         url = build_navigation_url(text, self.settings_manager.get("default_search_engine"))
         target = self.prepare_http_navigation(url)
         if target is not None:
@@ -1503,8 +1534,108 @@ class BrowserWindow(QMainWindow):
             self.reload_action.setIcon(self._icon_reload)
             self.reload_action.setToolTip("Reload (Ctrl+R)")
 
+    # -- Phase 3: suggestions, preconnect, diagnostics, idle tabs -------
+    def _refresh_omnibox_suggestions(self) -> None:
+        if not hasattr(self, "_omnibox_model"):
+            return
+        suggestions: list[str] = []
+        for bm in self.settings_manager.get_bookmarks():
+            url = bm.get("url", "")
+            if url and url not in suggestions:
+                suggestions.append(url)
+        for url in self._session_history:
+            if url not in suggestions:
+                suggestions.append(url)
+        self._omnibox_model.setStringList(suggestions[:300])
+
+    def _on_omnibox_text_changed(self, text: str) -> None:
+        """Preconnect only to what the user is typing (intent), never
+        to page links. Warming DNS/TLS for the typed host or the
+        search engine makes Enter feel instant."""
+        text = text.strip()
+        if len(text) < 4 or " " in text:
+            return
+        candidate = build_navigation_url(
+            text, self.settings_manager.get("default_search_engine")
+        )
+        host = candidate.host().lower()
+        if not host or host in self._preconnected_hosts:
+            return
+        self._preconnected_hosts.add(host)
+        view = self.active_view()
+        if view is None:
+            return
+        origin = f"{candidate.scheme()}://{host}"
+        view.page().runJavaScript(
+            "var l=document.createElement('link');l.rel='preconnect';"
+            f"l.href={origin!r};document.head.appendChild(l);"
+        )
+
+    def open_diagnostics(self) -> None:
+        theme_name = self.settings_manager.get("theme_name")
+        palette = THEME_PALETTES.get(theme_name, THEME_PALETTES["Obsidian Dark"])
+        info = collect_diagnostics(self.settings_manager, incognito=self.incognito)
+        view = self.add_tab(focus=True)
+        view._ark_start_page = False
+        view._ark_diagnostics = True
+        view.setHtml(
+            build_diagnostics_html(info, palette), QUrl("arkbrowse://diagnostics")
+        )
+
+    def clear_browsing_data(self) -> None:
+        """Clear cookies/cache for this profile (both modes)."""
+        try:
+            self.profile.cookieStore().deleteAllCookies()
+        except Exception:
+            pass
+        try:
+            self.profile.clearHttpCache()
+        except Exception:
+            pass
+        self._session_history.clear()
+        self._refresh_omnibox_suggestions()
+        self.show_toast("Cookies and cache cleared")
+
+    def _note_tab_active(self, view) -> None:
+        import time as _time
+
+        self._tab_last_active[id(view)] = _time.monotonic()
+
+    def _discard_idle_tabs(self, idle_after_seconds: float = 900.0) -> int:
+        """Discard background tabs idle >15 min (never current,
+        audible, split, start-page or loading tabs). Returns count."""
+        import time as _time
+
+        now = _time.monotonic()
+        discarded = 0
+        current = self.current_view()
+        for i in range(self.tabs.count()):
+            view = self.tabs.widget(i)
+            if view is None or view is current:
+                continue
+            if getattr(view, "_ark_start_page", False):
+                continue
+            if bool(view.property("ark_loading")):
+                continue
+            last = self._tab_last_active.get(id(view))
+            if last is None:
+                self._tab_last_active[id(view)] = now
+                continue
+            if now - last < idle_after_seconds:
+                continue
+            try:
+                if view.page().recentlyAudible():
+                    continue
+                view.page().setLifecycleState(
+                    QWebEnginePage.LifecycleState.LifecycleStateDiscarded
+                )
+                discarded += 1
+            except Exception:
+                continue
+        return discarded
+
     def _open_settings(self) -> None:
-        dialog = SettingsDialog(self.settings_manager, on_apply=self._on_settings_applied, parent=self)
+        dialog = SettingsDialog(self.settings_manager, on_apply=self._on_settings_applied, parent=self, on_clear_data=self.clear_browsing_data, on_diagnostics=self.open_diagnostics)
         dialog.exec()
 
     def _on_settings_applied(self) -> None:

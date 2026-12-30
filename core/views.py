@@ -30,8 +30,9 @@ from PyQt6.QtWidgets import (
 
 from .config import (
     DEFAULT_ACCEPT_LANGUAGE,
-    DEFAULT_USER_AGENT,
     THEME_PALETTES,
+    build_user_agent,
+    profile_storage_path,
 )
 from .network import (
     AdBlockInterceptor,
@@ -151,24 +152,41 @@ def handle_download_requested(download: QWebEngineDownloadRequest, incognito: bo
 
 def apply_profile_settings(profile: QWebEngineProfile, settings_manager: SettingsManager, incognito: bool = False) -> None:
     """Apply fast, privacy-first, LTR-safe WebEngine defaults to a profile."""
+    # Phase 3 Remember-me: opt-in persistent cookies + disk cache in
+    # normal windows only. Default OFF = memory-only privacy promise.
+    # Incognito is ALWAYS memory-only, whatever the setting says.
+    remember = bool(settings_manager.get("remember_me_enabled")) and not incognito
     try:
-        profile.setPersistentCookiesPolicy(
-            QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies
-        )
-        profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
-        # Generous in-memory cache (still memory-only: discarded on
-        # close, nothing written to disk) so repeat visits in a
-        # session do not re-download every subresource.
+        if remember:
+            storage = profile_storage_path()
+            os.makedirs(storage, exist_ok=True)
+            profile.setPersistentStoragePath(storage)
+            profile.setCachePath(os.path.join(storage, "cache"))
+            profile.setPersistentCookiesPolicy(
+                QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies
+            )
+            profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.DiskHttpCache)
+        else:
+            profile.setPersistentCookiesPolicy(
+                QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies
+            )
+            profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
         profile.setHttpCacheMaximumSize(256 * 1024 * 1024)
-    except AttributeError:
+    except (AttributeError, OSError):
         pass
 
-    # Force explicit English LTR Accept-Language & standard Chrome User-Agent
-    # so YouTube, LinkedIn, Facebook, etc. render in proper Left-to-Right layout.
+    # Accept-Language + UA aligned to the real Chromium major/OS
+    # (Phase 3 captcha/video consistency; see config.build_user_agent).
     accept_lang = settings_manager.get("accept_language") or DEFAULT_ACCEPT_LANGUAGE
     try:
+        from PyQt6.QtWebEngineCore import qWebEngineChromiumVersion
+
+        chromium_version = qWebEngineChromiumVersion()
+    except Exception:
+        chromium_version = ""
+    try:
         profile.setHttpAcceptLanguage(accept_lang)
-        profile.setHttpUserAgent(DEFAULT_USER_AGENT)
+        profile.setHttpUserAgent(build_user_agent(chromium_version))
     except AttributeError:
         pass
 
@@ -181,7 +199,10 @@ def apply_profile_settings(profile: QWebEngineProfile, settings_manager: Setting
         QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture,
         bool(settings_manager.get("autoplay_requires_user_gesture")),
     )
-    web_settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+    # Phase 3: plugins ON. In Chromium this gates internal media
+    # plugins (Widevine CDM, PDF) — disabling it can break DRM/video
+    # playback. There is no NPAPI/Flash surface left to protect.
+    web_settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
     web_settings.setAttribute(
         QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
     )
@@ -197,6 +218,9 @@ def apply_profile_settings(profile: QWebEngineProfile, settings_manager: Setting
         ("ScrollAnimatorEnabled", True),
         ("DnsPrefetchEnabled", False),
         ("HyperlinkAuditingEnabled", False),
+        ("LocalStorageEnabled", True),
+        ("PdfViewerEnabled", True),
+        ("AllowRunningInsecureContent", False),
     ):
         web_attr = getattr(QWebEngineSettings.WebAttribute, attr, None)
         if web_attr is not None:
@@ -223,7 +247,13 @@ def shared_browser_session(settings_manager: SettingsManager):
 
     profile = getattr(app, "arkbrowse_profile", None)
     if profile is None:
-        profile = QWebEngineProfile(app)
+        # A named profile is required for persistent cookies/storage
+        # (Remember-me). Ephemeral otherwise. Toggling Remember-me
+        # therefore applies fully after an arkBrowse restart.
+        if settings_manager.get("remember_me_enabled"):
+            profile = QWebEngineProfile("arkBrowse", app)
+        else:
+            profile = QWebEngineProfile(app)
         interceptor = AdBlockInterceptor(settings_manager, policy, profile)
         profile.setUrlRequestInterceptor(interceptor)
         app.arkbrowse_profile = profile
@@ -357,6 +387,26 @@ class ArkWebEnginePage(QWebEnginePage):
         if scheme == "arkbrowse":
             if url.host() == "newtab":
                 return True  # the start page itself (setHtml base URL)
+            if url.host() == "diagnostics" and getattr(
+                self.parent(), "_ark_diagnostics", False
+            ):
+                return True  # the diagnostics page itself (setHtml)
+            if url.host() == "diagnostics":
+                # Built-in diagnostics; only reachable by typing it or
+                # via Settings/command palette, never by a web page
+                # (typed navigation or already on an internal page).
+                view = self.parent()
+                internal = bool(getattr(view, "_ark_start_page", False)) or (
+                    self.url().scheme().lower() == "arkbrowse"
+                )
+                typed_nav = (
+                    nav_type == QWebEnginePage.NavigationType.NavigationTypeTyped
+                )
+                if internal or typed_nav:
+                    QTimer.singleShot(
+                        0, lambda w=self._window: w.open_diagnostics()
+                    )
+                return False
             # Search bridge: only the arkBrowse start page itself may use
             # it. A web page navigating to arkbrowse://search is blocked.
             # (setHtml pages report an empty url(), so the view carries an
@@ -389,7 +439,10 @@ class ArkWebEnginePage(QWebEnginePage):
             return True
 
         typed = nav_type == QWebEnginePage.NavigationType.NavigationTypeTyped
-        if scheme == "data" and typed and getattr(self.parent(), "_ark_start_page", False):
+        if scheme == "data" and typed and (
+            getattr(self.parent(), "_ark_start_page", False)
+            or getattr(self.parent(), "_ark_diagnostics", False)
+        ):
             return True  # internal setHtml() start-page load
         if scheme in ("javascript", "data", "blob", "about", "chrome", "devtools"):
             # Never let a page (or a pasted link) run these top-level.
