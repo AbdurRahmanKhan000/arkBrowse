@@ -83,6 +83,28 @@ from .views import (
 )
 
 
+class ArkTabBar(QTabBar):
+    """Equal-width pill tabs, Chrome-style.
+
+    Every tab gets the same width: capped at 216 px when few are open,
+    shrinking evenly as tabs are added, never below 72 px (favicon,
+    elided title and the close X always fit). Past that, Qt's scroll
+    buttons handle overflow.
+    """
+
+    MIN_TAB_WIDTH = 72
+    MAX_TAB_WIDTH = 216
+
+    def tabSizeHint(self, index):  # noqa: N802 (Qt API)
+        hint = super().tabSizeHint(index)
+        count = max(1, self.count())
+        available = self.width() if self.width() > 0 else count * self.MAX_TAB_WIDTH
+        width = available // count
+        width = max(self.MIN_TAB_WIDTH, min(self.MAX_TAB_WIDTH, width))
+        hint.setWidth(width)
+        return hint
+
+
 class CommandPalette(QDialog):
     """Keyboard-first floating Command Palette (Ctrl+K) for fast navigation and actions."""
 
@@ -266,10 +288,17 @@ class BrowserWindow(QMainWindow):
         self.main_splitter.setChildrenCollapsible(False)
 
         self.tabs = QTabWidget()
-        self.tabs.setTabsClosable(True)
+        self.tabs.setTabBar(ArkTabBar())
+        # Custom circular close button per tab (see add_tab); the native
+        # close button stays off so there is exactly one clear X per tab.
+        self.tabs.setTabsClosable(False)
         self.tabs.setMovable(True)
         self.tabs.setDocumentMode(True)
-        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.tabBar().setElideMode(Qt.TextElideMode.ElideRight)
+        self.tabs.tabBar().setExpanding(False)
+        self.tabs.tabBar().setIconSize(QSize(16, 16))
+        # Scroll buttons appear only if tabs truly overflow the bar.
+        self.tabs.tabBar().setUsesScrollButtons(True)
         self.tabs.currentChanged.connect(self._on_current_tab_changed)
         self.tabs.tabBar().installEventFilter(self)
 
@@ -347,6 +376,13 @@ class BrowserWindow(QMainWindow):
                 if idx != -1:
                     self.close_tab(idx)
                     return True
+        # Tab close X turns brand-red on hover, back to text colour on leave.
+        if getattr(obj, "objectName", lambda: "")() == "TabCloseBtn":
+            if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+                theme_name = self.settings_manager.get("theme_name")
+                palette = THEME_PALETTES.get(theme_name, THEME_PALETTES["Obsidian Dark"])
+                color = BRAND_RED if event.type() == QEvent.Type.Enter else palette["text"]
+                obj.setIcon(make_svg_icon("close", color, 12))
         return super().eventFilter(obj, event)
 
     # -- Find Bar (animated slide) -------------------------------------------
@@ -853,7 +889,7 @@ class BrowserWindow(QMainWindow):
         palette = THEME_PALETTES.get(theme_name, THEME_PALETTES["Obsidian Dark"])
         color = palette["text"]
         if hasattr(view, "_tab_close_btn"):
-            view._tab_close_btn.setIcon(make_svg_icon("close", color, 11))
+            view._tab_close_btn.setIcon(make_svg_icon("close", color, 12))
         if hasattr(view, "_tab_audio_btn"):
             muted = view.page().isAudioMuted()
             view._tab_audio_btn.setIcon(
@@ -1239,13 +1275,17 @@ class BrowserWindow(QMainWindow):
         # Custom crisp tab buttons (Audio Mute + Close X) so the X is always visible
         btn_box = QWidget()
         btn_layout = QHBoxLayout(btn_box)
-        btn_layout.setContentsMargins(0, 0, 0, 0)
-        btn_layout.setSpacing(2)
+        # Right inset keeps the X clear of the pill edge; vertical centring
+        # comes from the layout alignment below.
+        btn_layout.setContentsMargins(2, 0, 5, 0)
+        btn_layout.setSpacing(3)
+        btn_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         audio_btn = QPushButton()
         audio_btn.setObjectName("TabAudioBtn")
-        audio_btn.setFixedSize(18, 18)
+        audio_btn.setFixedSize(20, 20)
         audio_btn.setIconSize(QSize(12, 12))
+        audio_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         audio_btn.setToolTip("Mute / Unmute tab (Ctrl+M)")
         audio_btn.hide()
         audio_btn.clicked.connect(lambda _c=False, v=view: self._toggle_mute_view(v))
@@ -1253,9 +1293,14 @@ class BrowserWindow(QMainWindow):
 
         close_btn = QPushButton()
         close_btn.setObjectName("TabCloseBtn")
-        close_btn.setFixedSize(18, 18)
-        close_btn.setIconSize(QSize(11, 11))
-        close_btn.setToolTip("Close tab (Ctrl+W)")
+        # 22x22 circular hit target: easy to hit, hard to hit by accident
+        # when aiming for the tab title.
+        close_btn.setFixedSize(22, 22)
+        close_btn.setIconSize(QSize(12, 12))
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        close_btn.setToolTip("Close tab (Ctrl+W) · Reopen with Ctrl+Shift+T")
+        close_btn.installEventFilter(self)
         close_btn.clicked.connect(lambda _c=False, v=view: self.close_tab(self.tabs.indexOf(v)))
         btn_layout.addWidget(close_btn)
 

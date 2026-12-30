@@ -188,6 +188,14 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
     accent = INCOGNITO_ACCENT if incognito else palette["accent"]
     accent_hover = accent if incognito else palette["accent_hover"]
     hover_bg = palette.get("hover", palette["elevated"])
+
+    def _rgba(hex_color: str, alpha: float) -> str:
+        h = hex_color.lstrip("#")
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        return f"rgba({r}, {g}, {b}, {alpha})"
+
+    close_hover_bg = _rgba(accent, 0.16)
+    close_pressed_bg = _rgba(accent, 0.30)
     check = _check_image_path()
 
     return f"""
@@ -447,10 +455,12 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         color: {palette['text_dim']};
         border: 1px solid transparent;
         border-radius: 10px;
-        padding: 7px 14px;
+        padding: 7px 8px 7px 12px;
         margin: 5px 2px;
-        min-width: 132px;
-        max-width: 232px;
+        /* Tabs cap at a comfortable reading width and shrink gracefully
+           to favicon + short title + close X when many are open. */
+        min-width: 64px;
+        max-width: 216px;
         font-size: 9.8pt;
     }}
     QTabBar::tab:selected {{
@@ -481,15 +491,35 @@ def build_stylesheet(palette: dict, incognito: bool = False) -> str:
         background-color: {hover_bg};
         border-color: {palette['border']};
     }}
-    QPushButton#TabCloseBtn, QPushButton#TabAudioBtn {{
+    QPushButton#TabAudioBtn {{
         background-color: transparent;
         border: none;
-        border-radius: 6px;
+        border-radius: 9px;
         padding: 2px;
         margin: 0px;
     }}
-    QPushButton#TabCloseBtn:hover {{ background-color: {hover_bg}; }}
     QPushButton#TabAudioBtn:hover {{ background-color: {hover_bg}; }}
+    /* Tab close: generous circular hit target, soft red hover disc,
+       deeper press state, visible keyboard focus ring. */
+    QPushButton#TabCloseBtn {{
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: 11px;
+        padding: 0px;
+        margin: 0px;
+    }}
+    QPushButton#TabCloseBtn:hover {{
+        background-color: {close_hover_bg};
+        border-color: {close_hover_bg};
+    }}
+    QPushButton#TabCloseBtn:pressed {{
+        background-color: {close_pressed_bg};
+        border-color: {close_pressed_bg};
+    }}
+    QPushButton#TabCloseBtn:focus {{
+        border-color: {accent};
+        background-color: {close_hover_bg};
+    }}
 
     QWidget#SplitPanel[activePane="true"] {{
         border-left: 2px solid {accent};
